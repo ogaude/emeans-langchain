@@ -134,7 +134,7 @@ def run_dedup_synth(args: argparse.Namespace, manifest: dict[str, Any]) -> None:
                 params["generator"] = "synthetic-v1: gaussian unit rows + noisy copies"
                 try:
                     report, measured = harness.measure(
-                        lambda t=t: t.find_duplicates_vectors(data.x),
+                        lambda t=t, x=data.x: t.find_duplicates_vectors(x),
                         device=args.device,
                         warmup=args.warmup,
                         repeats=args.repeats,
@@ -251,7 +251,11 @@ def run_rerank(args: argparse.Namespace, manifest: dict[str, Any]) -> None:
                 compressor = EMeansDiversityCompressor(top_n=top_n, device=args.device)
                 state = {"i": 0}
 
-                def one(compressor: EMeansDiversityCompressor = compressor, state: dict[str, int] = state) -> Any:
+                def one(
+                    compressor: EMeansDiversityCompressor = compressor,
+                    state: dict[str, int] = state,
+                    batches: list[Any] = batches,
+                ) -> Any:
                     docs, q = batches[state["i"] % len(batches)]
                     state["i"] += 1
                     compressor.embeddings = _Query(q)  # type: ignore[assignment]
@@ -305,7 +309,10 @@ def run_filter(args: argparse.Namespace, manifest: dict[str, Any]) -> None:
             params["precision"] = "fp32"
             try:
                 out, measured = harness.measure(
-                    lambda f=f: f.transform_documents(docs), device="cpu", warmup=args.warmup, repeats=args.repeats
+                    lambda f=f, docs=docs: f.transform_documents(docs),
+                    device="cpu",
+                    warmup=args.warmup,
+                    repeats=args.repeats,
                 )
                 picked = sorted(int(dd.page_content[1:]) for dd in out)
                 quality = {"selected": picked, "clusters_covered": len({int(truth[i]) for i in picked})}

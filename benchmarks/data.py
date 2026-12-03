@@ -57,7 +57,7 @@ def synthetic(
     Built in place in float32 to keep peak memory near one copy of the matrix.
     """
     rng = np.random.default_rng(seed)
-    n_dup = int(round(n * dup_rate))
+    n_dup = round(n * dup_rate)
     n_base = n - n_dup
     x = np.empty((n, d), dtype=np.float32)
     for b0 in range(0, n_base, 65536):
