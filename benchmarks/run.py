@@ -294,7 +294,7 @@ def run_filter(args: argparse.Namespace, manifest: dict[str, Any]) -> None:
 
     for n, k in ((100, 5), (1000, 10), (10000, 50)):
         d = 384
-        x = blobs(k, n // k, dim=d, spread=0.6, seed=args.seed)
+        x = blobs(k, n // k, dim=d, spread=0.04, seed=args.seed)  # noise norm about 0.8 vs unit centres
         texts = [f"t{i}" for i in range(len(x))]
         emb = KeyedEmbeddings({t: v.tolist() for t, v in zip(texts, x, strict=True)})
         docs = [Document(page_content=t) for t in texts]
