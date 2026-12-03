@@ -1,0 +1,107 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "emeans-langchain"
+version = "0.1.0"
+description = "LangChain document transformers and a diversity compressor built on e-means k-means (CPU, optional ROCm/CUDA GPU)"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+requires-python = ">=3.11"
+authors = [{ name = "ogaude" }]
+keywords = [
+    "langchain",
+    "langchain-integration",
+    "e-means",
+    "k-means",
+    "clustering",
+    "deduplication",
+    "rag",
+    "reranking",
+    "faiss",
+    "rocm",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
+# faiss-cpu ships e-means' CPU engine (faiss.contrib.e_means.NumpyEmeans); 1.16.0 imports numpy._core (numpy 2).
+dependencies = [
+    "langchain-core>=1.0.0,<2.0.0",
+    "numpy>=2.0",
+    "faiss-cpu>=1.16.0",
+]
+
+[project.optional-dependencies]
+# Stock faiss e-means on a torch GPU (CUDA or ROCm build of torch, installed by you).
+gpu = ["torch"]
+# AMD GPUs: the emeans-rocm port. Install a ROCm build of torch first (see README).
+rocm = ["emeans-rocm>=0.2.5,<0.3"]
+examples = ["langchain-classic>=1.0.0"]
+
+[project.urls]
+Source = "https://github.com/ogaude/emeans-langchain"
+Issues = "https://github.com/ogaude/emeans-langchain/issues"
+Changelog = "https://github.com/ogaude/emeans-langchain/blob/main/CHANGELOG.md"
+Benchmarks = "https://github.com/ogaude/emeans-langchain/blob/main/BENCHMARKS.md"
+
+[dependency-groups]
+test = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "scikit-learn>=1.5",
+    "langchain-community>=0.4",
+    "langchain-classic>=1.0.0",
+]
+lint = ["ruff>=0.8", "mypy>=1.13"]
+dev = [{ include-group = "test" }, { include-group = "lint" }]
+
+[tool.uv]
+default-groups = ["dev"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/emeans_langchain"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "tests", "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "CHANGELOG.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "gpu: needs a GPU visible to torch (skipped otherwise)",
+    "integration: needs network or optional packages",
+]
+filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "N", "S", "PT"]
+ignore = ["S101", "S311"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "N"]
+"benchmarks/**" = ["S", "N"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unused_ignores = true
+files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["faiss.*", "torch.*", "emeans_rocm.*", "sklearn.*"]
+ignore_missing_imports = true
