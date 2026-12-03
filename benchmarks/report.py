@@ -1,0 +1,323 @@
+"""Generate BENCHMARKS.md from benchmarks/results/*.jsonl.
+
+Every cell of the expected grid is shown; a cell without a result says "not run". Nothing is
+estimated or extrapolated.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+RESULTS = Path(__file__).resolve().parent / "results"
+NOT_RUN = "not run"
+
+SYNTH_SIZES = (100_000, 1_000_000)
+SYNTH_DIMS = (384, 768, 1024)
+BACKENDS = (("cpu", "fp32"), ("cuda", "fp32"), ("cuda", "bf16"), ("cuda", "fp16"))
+RERANK_N = (20, 50, 100)
+RERANK_D = (384, 768)
+FILTER_CASES = ((100, 5), (1000, 10), (10000, 50))
+REAL_CONFIGS = ("exact (one cluster)", "blocked sqrt(n), 0 neighbours", "blocked sqrt(n), 1 neighbour")
+
+METHODOLOGY = """\
+## Methodology
+
+- **Timing**: `time.perf_counter_ns`; warm-up runs are excluded, then at least 5 timed repeats
+  (50 queries for the reranker). Tables show the median, with p95 / min / stdev in the raw JSONL.
+- **GPU**: the GPU is synchronised before a timer stops. *End-to-end* includes host-to-device
+  transfer and the CPU-side duplicate check; *compute* is e-means training alone as measured by
+  the backend.
+- **Embeddings are not included**: every workload uses precomputed vectors.
+- **Memory**: peak host RSS sampled every 5 ms during the timed runs; peak VRAM from
+  `torch.cuda.max_memory_allocated` (GPU runs only).
+- **Quality**: dedup precision / recall against ground truth (injected duplicates for synthetic
+  data; character-span overlap for the real corpus). For reduced precisions: centroid deviation
+  (after optimal matching), ARI / NMI and inertia delta against the FP32 CPU fit of the same data.
+- **Platform**: every JSONL line carries the sanitised manifest from `collect_env()` (OS, CPU,
+  RAM, GPU, driver, ROCm/HIP, library versions, BLAS, git SHA, allowlisted environment
+  variables). Hosts are identified by an alias only.
+- Duplicate decisions are always FP32 cosine similarities, whatever precision e-means trains in.
+"""
+
+
+def load(paths: Iterable[Path]) -> list[dict[str, Any]]:
+    records = []
+    for path in paths:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                record = json.loads(line)
+                record["_file"] = path.name
+                records.append(record)
+    return records
+
+
+def _ms(record: dict[str, Any] | None, key: str = "end_to_end_ms") -> str:
+    if record is None:
+        return NOT_RUN
+    if record.get("status") != "ok":
+        return f"error ({record.get('error', {}).get('type', '?')})"
+    stats = (record.get("timing") or {}).get(key)
+    if not stats:
+        return "n/a"
+    median = stats["median"]
+    return f"{median / 1000:.2f} s" if median >= 1000 else f"{median:.1f} ms"
+
+
+def _pct(value: Any) -> str:
+    return "n/a" if value is None else f"{100 * value:.1f}%"
+
+
+def _platform(manifest: dict[str, Any]) -> str:
+    cpu = manifest.get("cpu", {})
+    gpu = manifest.get("gpu", {})
+    os_ = manifest.get("os", {})
+    pkgs = manifest.get("packages", {})
+    blas = (manifest.get("blas") or {}).get("blas")
+    gpu_text = (
+        f"{gpu.get('name')} ({gpu.get('vram_gib')} GiB, {gpu.get('gfx_target') or ''}, "
+        f"ROCm {gpu.get('rocm_version') or gpu.get('torch_hip') or '-'} / CUDA {gpu.get('torch_cuda') or '-'})"
+        if gpu.get("available")
+        else "none used"
+    )
+    versions = ", ".join(
+        f"{name} {pkgs[name]}"
+        for name in ("emeans-langchain", "emeans-rocm", "faiss-cpu", "langchain-core", "numpy", "torch")
+        if name in pkgs
+    )
+    return (
+        f"**{manifest.get('host_alias')}**: {cpu.get('model')} ({cpu.get('physical_cores')} cores / "
+        f"{cpu.get('logical_cores')} threads, {cpu.get('ram_gib')} GiB RAM, governor {cpu.get('governor')}); "
+        f"GPU: {gpu_text}; {os_.get('distro')}, kernel {os_.get('kernel')}, {os_.get('virtualization')}; "
+        f"Python {manifest.get('python', {}).get('version')}; {versions}; BLAS {blas}; "
+        f"git {str(manifest.get('emeans_langchain_git_sha') or '?')[:10]}"
+    )
+
+
+def _latest(records: list[dict[str, Any]], **match: Any) -> dict[str, Any] | None:
+    found = None
+    for record in records:
+        params = record.get("params", {})
+        if all(params.get(k) == v for k, v in match.items()):
+            found = record
+    return found
+
+
+def _platforms(records: list[dict[str, Any]]) -> list[str]:
+    seen: dict[str, str] = {}
+    for record in records:
+        manifest = record.get("manifest", {})
+        alias = manifest.get("host_alias", "?")
+        device = record.get("params", {}).get("device", "cpu")
+        seen[f"{alias}/{device}"] = _platform(manifest)
+    return [f"- {text}" for text in dict.fromkeys(seen.values())]
+
+
+def _verdict(fp32: dict[str, Any] | None, low: dict[str, Any] | None) -> str:
+    if low is None or fp32 is None or low.get("status") != "ok" or fp32.get("status") != "ok":
+        return NOT_RUN
+    q, ref = low.get("quality", {}), fp32.get("quality", {})
+    ari = q.get("ari_vs_fp32_cpu")
+    recall_drop = (ref.get("recall") or 0) - (q.get("recall") or 0)
+    precision_drop = (ref.get("precision") or 0) - (q.get("precision") or 0)
+    if ari is None:
+        return "no precision metrics recorded"
+    if ari >= 0.9 and recall_drop <= 0.01 and precision_drop <= 0.001:
+        return f"safe here (ARI {ari:.3f}, recall {_pct(q.get('recall'))})"
+    return f"not safe here (ARI {ari:.3f}, recall {_pct(q.get('recall'))} vs {_pct(ref.get('recall'))})"
+
+
+def dedup_synth(records: list[dict[str, Any]]) -> list[str]:
+    rows = [r for r in records if r.get("workload") == "dedup-synth"]
+    out = [
+        "## Dedup, synthetic vectors",
+        "",
+        "Unit Gaussian rows with 10% injected noisy copies (cosine to the original about 0.94-0.995), "
+        "threshold 0.92, `num_clusters=round(sqrt(n))`, `neighbor_clusters=1`, `max_cluster_size=4096`, "
+        "keep first. End-to-end time per call of `find_duplicates_vectors` (median).",
+        "",
+    ]
+    out += _platforms(rows) or ["- no results yet"]
+    header = "| n | d | " + " | ".join(f"{dev} {prec}" for dev, prec in BACKENDS) + " |"
+    out += ["", header, "|" + "---|" * (2 + len(BACKENDS))]
+    for n in SYNTH_SIZES:
+        for d in SYNTH_DIMS:
+            cells = [_ms(_latest(rows, n=n, d=d, device=dev, precision=p)) for dev, p in BACKENDS]
+            out.append(f"| {n:,} | {d} | " + " | ".join(cells) + " |")
+    out += ["", "Compute-only (e-means training), peak memory and quality:", ""]
+    out += [
+        "| n | d | backend | compute | peak RSS | peak VRAM | precision | recall | clusters | ARI vs fp32 CPU |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for n in SYNTH_SIZES:
+        for d in SYNTH_DIMS:
+            for dev, p in BACKENDS:
+                record = _latest(rows, n=n, d=d, device=dev, precision=p)
+                if record is None or record.get("status") != "ok":
+                    out.append(f"| {n:,} | {d} | {dev} {p} | {_ms(record)} | | | | | | |")
+                    continue
+                q, m = record.get("quality", {}), record.get("memory", {})
+                vram = m.get("peak_vram_mib")
+                ari = q.get("ari_vs_fp32_cpu")
+                vram_text = "-" if vram is None else f"{vram} MiB"
+                ari_text = "reference" if dev == "cpu" else ("n/a" if ari is None else f"{ari:.3f}")
+                out.append(
+                    f"| {n:,} | {d} | {dev} {p} | {_ms(record, 'compute_ms')} | {m.get('peak_rss_mib')} MiB | "
+                    f"{vram_text} | {_pct(q.get('precision'))} | {_pct(q.get('recall'))} | "
+                    f"{q.get('num_clusters')} | {ari_text} |"
+                )
+    out += ["", "Verdict per reduced precision (GPU, against the FP32 CPU fit and FP32 recall):", ""]
+    out += ["| n | d | bf16 | fp16 |", "|---|---|---|---|"]
+    for n in SYNTH_SIZES:
+        for d in SYNTH_DIMS:
+            fp32 = _latest(rows, n=n, d=d, device="cuda", precision="fp32") or _latest(
+                rows, n=n, d=d, device="cpu", precision="fp32"
+            )
+            cells = [_verdict(fp32, _latest(rows, n=n, d=d, device="cuda", precision=p)) for p in ("bf16", "fp16")]
+            out.append(f"| {n:,} | {d} | " + " | ".join(cells) + " |")
+    return out
+
+
+def dedup_real(records: list[dict[str, Any]]) -> list[str]:
+    rows = [r for r in records if r.get("workload") == "dedup-real"]
+    source = next((r["params"].get("dataset") for r in rows if r.get("params", {}).get("dataset")), None)
+    out = ["## Dedup, real corpus", ""]
+    if source:
+        out.append(
+            f"{source['name']}: {source['n_chunks']:,} chunks of {source['window_chars']} characters from "
+            f"{len(source['books'])} books; {int(100 * source['reingest_fraction'])}% of positions re-chunked with a "
+            f"0-{source['max_shift_chars']} character shift; embeddings {source['embedding_model']} (384-d). "
+            f"A chunk is a true duplicate when it shares >= {int(100 * source['duplicate_overlap'])}% of its text "
+            "with an earlier chunk. *Precision* counts drops whose absorber shares >= 80% of the text; "
+            "*loose precision* >= 50%. Repeated passages inside a book (refrains, headings) count as false "
+            "positives here, so precision is a lower bound."
+        )
+    out += [""] + (_platforms(rows) or ["- no results yet"]) + [""]
+    out += [
+        "| threshold | configuration | backend | time | precision | loose precision | recall | drops |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    thresholds = sorted({r["params"]["threshold"] for r in rows}) or [0.92, 0.95]
+    for threshold in thresholds:
+        for config in REAL_CONFIGS:
+            for dev, p in BACKENDS:
+                if config.startswith("exact") and dev == "cuda" and p != "fp32":
+                    continue
+                record = _latest(rows, threshold=threshold, config=config, device=dev, precision=p)
+                if record is None or record.get("status") != "ok":
+                    out.append(f"| {threshold} | {config} | {dev} {p} | {_ms(record)} | | | | |")
+                    continue
+                q = record["quality"]
+                out.append(
+                    f"| {threshold} | {config} | {dev} {p} | {_ms(record)} | {_pct(q['precision'])} | "
+                    f"{_pct(q['precision_overlap_ge_0.5'])} | {_pct(q['recall'])} | {q['drops']} |"
+                )
+    return out
+
+
+def rerank(records: list[dict[str, Any]]) -> list[str]:
+    rows = [r for r in records if r.get("workload") == "rerank"]
+    out = [
+        "## Diversity reranker",
+        "",
+        "Latency per `compress_documents` call (median over 50 queries; p95 in parentheses), `top_n=4`, "
+        "vectors in metadata. On `cuda`, the clustering is forced onto the GPU to show the transfer overhead "
+        'at this size; the default `device="auto"` stays on the CPU.',
+        "",
+    ]
+    out += (_platforms(rows) or ["- no results yet"]) + [""]
+    out += ["| N | d | cpu | cuda |", "|---|---|---|---|"]
+    for n in RERANK_N:
+        for d in RERANK_D:
+            cells = []
+            for dev in ("cpu", "cuda"):
+                record = _latest(rows, n=n, d=d, device=dev)
+                text = _ms(record)
+                if record is not None and record.get("status") == "ok":
+                    text += f" ({record['timing']['end_to_end_ms']['p95']:.1f} ms)"
+                cells.append(text)
+            out.append(f"| {n} | {d} | " + " | ".join(cells) + " |")
+    return out
+
+
+def clustering_filter(records: list[dict[str, Any]]) -> list[str]:
+    rows = [r for r in records if r.get("workload") == "filter"]
+    agree = [r for r in records if r.get("workload") == "filter-agreement"]
+    out = [
+        "## Clustering filter vs `EmbeddingsClusteringFilter`",
+        "",
+        "Same inputs (well separated but noisy clusters, d=384, `num_closest=1`, `sorted=True`), CPU, "
+        "embedding lookups from an in-memory table.",
+        "",
+    ]
+    out += (_platforms(rows) or ["- no results yet"]) + [""]
+    out += [
+        "| n | k | emeans-langchain | langchain-community (sklearn) | clusters covered (ours / theirs) | "
+        "ARI ours-sklearn | ARI ours-truth | ARI sklearn-truth |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for n, k in FILTER_CASES:
+        ours = _latest(rows, n=n, num_clusters=k, implementation="emeans-langchain EMeansClusteringFilter")
+        theirs = _latest(
+            rows, n=n, num_clusters=k, implementation="langchain-community EmbeddingsClusteringFilter (sklearn KMeans)"
+        )
+        a = _latest(agree, n=n, num_clusters=k)
+        cover = (
+            f"{(ours or {}).get('quality', {}).get('clusters_covered', '-')} / "
+            f"{(theirs or {}).get('quality', {}).get('clusters_covered', '-')}"
+        )
+        q = (a or {}).get("quality", {})
+        ari = [
+            f"{q[key]:.3f}" if key in q else NOT_RUN
+            for key in ("ari_emeans_vs_sklearn", "ari_emeans_vs_truth", "ari_sklearn_vs_truth")
+        ]
+        out.append(f"| {n:,} | {k} | {_ms(ours)} | {_ms(theirs)} | {cover} | " + " | ".join(ari) + " |")
+    return out
+
+
+def render(records: list[dict[str, Any]]) -> str:
+    files = sorted({r["_file"] for r in records})
+    lines = [
+        "# Benchmarks",
+        "",
+        "Generated by `python benchmarks/report.py` from "
+        + (", ".join(f"`benchmarks/results/{f}`" for f in files) if files else "no result files")
+        + ". Do not edit by hand. Cells marked *not run* have no measurement; nothing here is estimated.",
+        "",
+        METHODOLOGY,
+    ]
+    for section in (dedup_synth, dedup_real, rerank, clustering_filter):
+        lines += [*section(records), ""]
+    lines += [
+        "## Reproduce",
+        "",
+        "```bash",
+        "uv sync --group bench",
+        "python benchmarks/run.py --alias <your-host-alias> --device cpu all",
+        "# on a GPU machine (ROCm or CUDA torch installed):",
+        "python benchmarks/run.py --alias <alias> --device cuda --precisions fp32,bf16,fp16 \\",
+        "    dedup-synth dedup-real rerank",
+        "python benchmarks/report.py",
+        "```",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--results", type=Path, default=RESULTS)
+    parser.add_argument("--out", type=Path, default=ROOT / "BENCHMARKS.md")
+    args = parser.parse_args(argv)
+    records = load(sorted(args.results.glob("*.jsonl")))
+    args.out.write_text(render(records), encoding="utf-8")
+    print(f"wrote {args.out} from {len(records)} records")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

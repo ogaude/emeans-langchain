@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,7 +27,10 @@ import numpy as np
 
 DATA = Path(__file__).parent / "data"
 BOOKS = (1342, 11, 84, 2701, 98, 1661, 74, 345, 1232, 174, 1400, 120, 2600, 1260, 76, 158)
-URL = "https://www.gutenberg.org/cache/epub/{id}/pg{id}.txt"
+URLS = (
+    "https://www.gutenberg.org/cache/epub/{id}/pg{id}.txt",
+    "https://gutenberg.pglaf.org/cache/epub/{id}/pg{id}.txt",  # official mirror
+)
 WINDOW = 800
 REINGEST_FRACTION = 0.25
 MAX_SHIFT = 400
@@ -97,11 +101,21 @@ class Corpus:
 def _download(book: int) -> str:
     DATA.mkdir(parents=True, exist_ok=True)
     path = DATA / f"pg{book}.txt"
-    if not path.exists():
-        request = urllib.request.Request(URL.format(id=book), headers={"User-Agent": "emeans-langchain-benchmark"})
-        with urllib.request.urlopen(request, timeout=60) as response:
-            path.write_bytes(response.read())
-    return path.read_text(encoding="utf-8", errors="replace")
+    if path.exists():
+        return path.read_text(encoding="utf-8", errors="replace")
+    errors: list[str] = []
+    for attempt in range(3):
+        for url in URLS:
+            request = urllib.request.Request(url.format(id=book), headers={"User-Agent": "emeans-langchain-benchmark"})
+            try:
+                with urllib.request.urlopen(request, timeout=60) as response:
+                    path.write_bytes(response.read())
+                return path.read_text(encoding="utf-8", errors="replace")
+            except OSError as error:
+                errors.append(f"{url.format(id=book)}: {error}")
+        time.sleep(2 * (attempt + 1))
+    msg = f"could not download book {book}: {errors[-2:]}"
+    raise RuntimeError(msg)
 
 
 def _body(text: str) -> str:

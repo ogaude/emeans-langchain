@@ -376,10 +376,15 @@ def main(argv: list[str] | None = None) -> int:
         "rerank": run_rerank,
         "filter": run_filter,
     }
+    failed = 0
     for workload in workloads:
-        runners[workload](args, manifest)
+        try:
+            runners[workload](args, manifest)
+        except Exception as error:  # keep going: one broken workload must not hide the others
+            failed += 1
+            _record(args, manifest, workload, params={}, status="error", error=_err(error))
     print(f"results appended to {args.out}")
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

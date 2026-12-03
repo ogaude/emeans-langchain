@@ -1,1 +1,226 @@
 # emeans-langchain
+
+LangChain document transformers and a document compressor built on
+[e-means](https://github.com/ogaude/e-means-rocm), the mini-batch k-means from faiss
+`contrib/e_means`. It runs on the CPU out of the box; an AMD (ROCm) or NVIDIA GPU can be used
+for large ingestion batches.
+
+| Component | LangChain base class | What it does |
+|---|---|---|
+| `EMeansClusteringFilter` | `BaseDocumentTransformer` | Drop-in replacement for `langchain_community`'s `EmbeddingsClusteringFilter` |
+| `EMeansDiversityCompressor` | `BaseDocumentCompressor` | Diversity reranker for `ContextualCompressionRetriever`: best documents from different clusters |
+| `EMeansDedupTransformer` | `BaseDocumentTransformer` | Ingest-time near-duplicate chunk removal, with an audit report and incremental ingestion |
+
+Status: alpha (0.1.0). The package name follows my other e-means integrations
+([emeans-haystack](https://github.com/ogaude/emeans-haystack),
+[emeans-dify](https://github.com/ogaude/emeans-dify)) rather than `langchain-<provider>`.
+
+## Install
+
+```bash
+pip install emeans-langchain            # CPU: langchain-core, numpy, faiss-cpu
+```
+
+The CPU backend is e-means itself (`NumpyEmeans`, which ships with `faiss-cpu`), not a
+different k-means. A GPU is optional:
+
+```bash
+# AMD GPU (ROCm): install a ROCm build of torch first, then the emeans-rocm port.
+# Example for an RX 9000 card (gfx1200) on ROCm 10.1; see the emeans-rocm README for other targets.
+pip install --index-url https://stable.repo.amd.com/rocm/whl-next/ "torch[device-gfx1200]==2.14.0+rocm10.1.0"
+pip install "emeans-langchain[rocm]"
+
+# NVIDIA GPU: install a CUDA build of torch, then
+pip install "emeans-langchain[gpu]"
+```
+
+`[rocm]` adds `emeans-rocm` (AMD kernels through Triton); `[gpu]` adds `torch` and uses the stock
+faiss e-means GPU code. Neither extra installs a GPU build of torch for you: pip would pick the
+wrong one.
+
+**Supported GPUs**: AMD through ROCm, as covered by emeans-rocm (RX 9000 / gfx120x tested by
+emeans-rocm; other targets compile-checked there). NVIDIA through CUDA uses upstream faiss
+e-means, which supports it, but **this package has not been tested on an NVIDIA GPU**. I have
+not yet run this package's GPU code on any GPU myself either: GPU tests are marked and skipped
+without a GPU, and the GPU columns in [BENCHMARKS.md](BENCHMARKS.md) say "not run" until
+measured.
+
+## Examples
+
+### 1. Drop-in swap for `EmbeddingsClusteringFilter`
+
+```diff
+-from langchain_community.document_transformers import EmbeddingsClusteringFilter
++from emeans_langchain import EMeansClusteringFilter as EmbeddingsClusteringFilter
+
+ filter = EmbeddingsClusteringFilter(embeddings=embeddings, num_clusters=5, num_closest=1)
+ docs = filter.transform_documents(docs)
+```
+
+Same parameters, defaults and output rules (`num_clusters=5`, `num_closest=1`,
+`random_state=42`, `sorted=False`, `remove_duplicates=False`), and the same `ValueError` when
+there are fewer documents than clusters. Documented differences:
+
+- an empty input returns `[]` (the original raises inside scikit-learn);
+- embeddings are L2-normalised before clustering (`normalize=True`); pass `normalize=False`
+  to cluster raw vectors by Euclidean distance like the original;
+- returned documents get `metadata["emeans_cluster_id"]` (opt out with `add_metadata=False`);
+- e-means and scikit-learn's `KMeans` are different algorithms. On well-separated clusters the
+  tests get the same documents as the original. On overlapping clusters the partitions differ
+  legitimately (measured on 30 seeds of 8 noisy clusters × 25 points: mean ARI between the two
+  0.97 at low overlap, 0.89 at medium, 0.64 at high; ARI against the true clusters 0.98 / 0.91 /
+  0.63 for e-means and 0.99 / 0.85 / 0.55 for scikit-learn).
+
+It also reads vectors that are already known (from a vector store's `metadata["embedding"]`,
+from the stateful documents of `EmbeddingsRedundantFilter`, or from an `EmbeddingCache`)
+instead of embedding again.
+
+### 2. Diversity reranking in a compression retriever
+
+```python
+from langchain_classic.retrievers import ContextualCompressionRetriever   # pip install langchain-classic
+from emeans_langchain import EmbeddingCache, EMeansDiversityCompressor
+
+compressor = EMeansDiversityCompressor(
+    embeddings=embeddings,
+    top_n=4,                         # documents returned
+    embedding_cache=EmbeddingCache(),  # documents seen in earlier queries are not embedded again
+)
+retriever = ContextualCompressionRetriever(
+    base_compressor=compressor,
+    base_retriever=vector_store.as_retriever(search_kwargs={"k": 20}),
+)
+docs = retriever.invoke("how do I rotate the API keys?")
+```
+
+The retrieved documents are split into `top_n` clusters (`num_clusters`), each cluster
+contributes its document most similar to the query (`docs_per_cluster=1`), and the result is
+ordered by cosine similarity to the query. Each document gets `emeans_cluster_id` and
+`emeans_query_similarity` metadata. Retrieval sizes are small, so this runs on the CPU (about
+6 to 20 ms per query for 20 to 100 documents on my laptop CPU; see BENCHMARKS.md).
+
+`ContextualCompressionRetriever` now lives in `langchain-classic`; this package only depends
+on `langchain-core`.
+
+### 3. Ingest-time deduplication
+
+```python
+from emeans_langchain import EMeansDedupTransformer, ReferenceVectors
+
+dedup = EMeansDedupTransformer(embeddings=embeddings, threshold=0.92, keep="first")
+unique_chunks = dedup.transform_documents(chunks)
+
+# Audit before dropping anything:
+report = dedup.find_duplicates(chunks)
+for drop in report.drops:
+    print(drop.index, "duplicates", drop.kept_index or drop.reference_id, round(drop.score, 3))
+
+# Incremental ingestion: also compare with what is already indexed.
+dedup = EMeansDedupTransformer(embeddings=embeddings, reference=vector_store)  # any LangChain VectorStore
+dedup = EMeansDedupTransformer(reference=ReferenceVectors(vectors=indexed_matrix, ids=indexed_ids))
+```
+
+How it works: e-means splits the batch into `round(sqrt(n))` clusters (blocking). Each chunk is
+compared, in FP32 cosine similarity, with the chunks already kept in its own cluster and in the
+`neighbor_clusters=1` nearest other clusters; at or above `threshold` it is dropped and the kept
+chunk records it in `metadata["emeans_duplicates"]` (index, id, source, score). Every drop is a
+verified pair above the threshold; a duplicate whose partner falls in a cluster that is not
+searched is kept, never the other way round. Batches of at most `max_cluster_size` (4,096)
+chunks are compared exactly, without clustering.
+
+- `keep="first" | "longest"` chooses the survivor of a duplicate group.
+- `mode="report"` returns every chunk unchanged except for `emeans_duplicate_of` metadata on
+  proposed drops; `find_duplicates()` returns a `DedupReport` with scores.
+- Clusters larger than `max_cluster_size` are split again with e-means; all similarities are
+  computed in bounded blocks, never as an N×N matrix.
+- `find_duplicates_vectors(matrix)` deduplicates a precomputed matrix without `Document` objects.
+- `reference=`: a `VectorStore` is queried with `similarity_search_by_vector` (`reference_k=4`
+  neighbours per chunk); the neighbours are re-embedded (or read from
+  `metadata["embedding"]`) so that the same FP32 cosine threshold applies. With a large batch this
+  makes one store query per chunk. `ReferenceVectors` is checked in memory with the same blocking.
+- The threshold depends on the embedding model: 0.92 is a starting point, check it with
+  `mode="report"` on your data.
+
+## Backends, precision and determinism
+
+| | CPU (default) | AMD GPU, `[rocm]` | NVIDIA GPU, `[gpu]` |
+|---|---|---|---|
+| Engine | faiss-cpu `NumpyEmeans` | `emeans_rocm` (Triton) | faiss `contrib.e_means` (torch) |
+| `precision="fp32"` | yes | yes | yes (untested here) |
+| `precision="bf16"` | falls back to fp32 (one warning) | yes | yes (untested here) |
+| `precision="fp16"` | falls back to fp32 (one warning) | yes | yes (untested here) |
+| Bit-identical repeats (same seed) | yes, tested | not guaranteed by default; see below | not guaranteed |
+
+- `device="auto"` (default) uses a GPU only when one is visible to torch **and**
+  `n × k >= gpu_threshold` (1e10, the same default as emeans-haystack). Retrieval-sized inputs
+  always stay on the CPU. `device="cpu"` or `device="cuda"` forces a backend; `"cuda"` also
+  means AMD GPUs under ROCm, as in torch. The active backend is logged once (logger
+  `emeans_langchain`). If a GPU fit fails under `"auto"`, the CPU runs it instead with a warning.
+- `precision` only affects GPU training. Cluster labels always come from an FP32 assignment, and
+  every duplicate decision is an FP32 cosine similarity.
+- `normalize=True` (default) L2-normalises vectors and runs e-means in spherical mode, so
+  Euclidean k-means distances rank documents the same way as cosine similarity. With
+  `normalize=False`, clustering uses raw Euclidean distances (vector length matters; all-zero
+  vectors are then allowed). Dedup scores are cosine similarities in both cases.
+- `init="auto"` seeds with k-means++ when `n × k <= 1e7` and uses e-means' seeded sample
+  otherwise; `nepochs=None` means 20 epochs for those small problems and 5 otherwise. e-means'
+  batch laws pick very small batches on tiny inputs; without these two settings it found
+  noticeably worse partitions on retrieval-sized inputs in my tests.
+- Small CPU fits (`n × k × d <= 2e8`) run faiss single-threaded, scoped to the calling thread:
+  OpenMP start-up cost dominated them (130 ms against 7 ms for 50 documents).
+- **Determinism**: on the CPU, the same seed and input give bit-identical output (tested).
+  On a GPU, emeans-rocm reports bit-identical repeats on an RX 9060 XT for the default Triton
+  paths with revival on, but not on every path (PyTorch fallback, some dimensions). Pass
+  `deterministic=True` to request PyTorch deterministic algorithms while training (process-wide
+  while it runs). GPU tests compare with tolerances (ARI), not exact equality. GPU results are
+  not expected to match CPU results bit for bit.
+
+## Edge cases
+
+| Input | Behaviour |
+|---|---|
+| Empty list | Empty list, no embedding call |
+| One document | Returned as is (filter: needs `num_clusters=1`, like the original) |
+| Fewer documents than `num_clusters` | Filter: `ValueError` like `EmbeddingsClusteringFilter`. Compressor and dedup: `k` clamped with a warning |
+| All-zero vector | `ValueError` naming the document index (it has no direction); allowed with `normalize=False` in the filter and compressor clustering |
+| NaN / infinite values | `ValueError` naming the document index |
+| Mixed embedding dimensions | `ValueError` |
+| Exact duplicates | Filter / compressor: clustered together; dedup: dropped with score 1.0 |
+
+Metadata keys written by this package all start with `emeans_`. Existing keys are never
+overwritten (a warning is logged once), inputs are never mutated, and `add_metadata=False`
+turns it off.
+
+## Async
+
+`atransform_documents` and `acompress_documents` call the embeddings' async methods
+(`aembed_documents`, `aembed_query`) and, for a `VectorStore` reference,
+`asimilarity_search_by_vector`; clustering and similarity work run in a worker thread
+(`asyncio.to_thread`), never on the event loop.
+
+`import emeans_langchain` does not import faiss, torch or emeans-rocm; the backend loads on first
+use, once per process, under a lock.
+
+## Benchmarks
+
+See [BENCHMARKS.md](BENCHMARKS.md): dedup on synthetic (100k / 1M vectors, d = 384 / 768 / 1024)
+and real data (overlapping chunks of public-domain books), reranker latency, and a comparison
+with `EmbeddingsClusteringFilter`, each with its platform manifest. GPU columns are filled from
+runs on a real GPU only.
+
+## Bug reports
+
+Please include the sanitised platform manifest:
+
+```bash
+python -m emeans_langchain.env --alias my-machine
+```
+
+It contains no hostname, username, home directory or environment variable outside a short
+allowlist (thread counts, visible devices, HIP/ROCm settings).
+
+## License
+
+MIT. `select_closest` in `clustering_filter.py` is adapted from langchain-community (MIT); see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). e-means comes from faiss (MIT, Meta Platforms)
+and emeans-rocm (MIT).
