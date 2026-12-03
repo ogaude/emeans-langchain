@@ -93,7 +93,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "N", "S", "PT"]
 ignore = ["S101", "S311"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S", "N"]
+"tests/**" = ["S", "N", "PT011", "PT018", "RUF059", "B905"]
 "benchmarks/**" = ["S", "N"]
 
 [tool.mypy]

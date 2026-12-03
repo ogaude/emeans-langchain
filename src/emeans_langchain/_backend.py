@@ -280,7 +280,7 @@ def fit(
     those small problems (e-means' batch laws pick very small batches there) and e-means' 5 otherwise.
     """
     check_precision(precision)
-    n, d = x.shape
+    n, _d = x.shape
     if not 1 <= k <= n:
         msg = f"k must be in [1, n]: got k={k} for n={n}"
         raise ValueError(msg)
@@ -308,7 +308,9 @@ def fit(
                 raise
             warn_once("gpu-fallback", "GPU e-means failed (%s); falling back to the CPU backend", error)
     if precision != "fp32":
-        warn_once(f"cpu-precision:{precision}", "precision %r is not available on the CPU backend; using fp32", precision)
+        warn_once(
+            f"cpu-precision:{precision}", "precision %r is not available on the CPU backend; using fp32", precision
+        )
     return _fit_cpu(x, k, spherical=spherical, seed=seed, nepochs=nepochs, init_centroids=init_centroids)
 
 
@@ -316,7 +318,7 @@ def _fit_cpu(
     x: np.ndarray, k: int, *, spherical: bool, seed: int, nepochs: float, init_centroids: np.ndarray | None
 ) -> FitOutput:
     engine = cpu_engine()
-    n, d = x.shape
+    d = x.shape[1]
     x = np.ascontiguousarray(x, dtype=np.float32)
     start = time.perf_counter_ns()
     em = engine(
@@ -372,7 +374,7 @@ def _fit_gpu(
     (a plain ``Emeans`` casts FP32 input to BF16 by default), BF16/FP16 through ``Emeans``."""
     torch = _torch()
     engine = gpu_engine()
-    n, d = x.shape
+    d = x.shape[1]
     if precision == "fp16" and x.size and float(np.abs(x).max()) > float(np.finfo(np.float16).max):
         warn_once("fp16-range", "embeddings exceed the fp16 range; training in fp32")
         precision = "fp32"

@@ -194,7 +194,8 @@ def _own_git_sha() -> str | None:
             return _run("git", "-C", str(parent), "rev-parse", "HEAD")
     data = _direct_url("emeans-langchain")
     if data and isinstance(data.get("vcs_info"), dict):
-        return data["vcs_info"].get("commit_id")
+        commit = data["vcs_info"].get("commit_id")
+        return str(commit) if commit else None
     return None
 
 
@@ -243,7 +244,7 @@ def collect_env(alias: str | None = None, *, include_gpu: bool = True) -> dict[s
     alias = alias or os.environ.get("EMEANS_HOST_ALIAS") or "unnamed"
     manifest: dict[str, Any] = {
         "host_alias": alias,
-        "timestamp_utc": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "timestamp_utc": _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "os": {
             "system": platform.system(),
             "kernel": platform.release(),
@@ -258,7 +259,8 @@ def collect_env(alias: str | None = None, *, include_gpu: bool = True) -> dict[s
         "emeans_langchain_git_sha": _own_git_sha(),
         "env": _env_allowlisted(),
     }
-    return sanitize(manifest)
+    cleaned: dict[str, Any] = sanitize(manifest)
+    return cleaned
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -65,9 +65,7 @@ class _Kept:
         return best, code
 
 
-def _seed_reference(
-    kept: dict[int, _Kept], d: int, ref_x: np.ndarray | None, ref_labels: np.ndarray | None
-) -> None:
+def _seed_reference(kept: dict[int, _Kept], d: int, ref_x: np.ndarray | None, ref_labels: np.ndarray | None) -> None:
     if ref_x is None or ref_labels is None or len(ref_x) == 0:
         return
     order = np.argsort(ref_labels, kind="stable")
@@ -143,9 +141,13 @@ def _by_cluster(
         for b0 in range(0, len(rows_idx), block):
             idx = rows_idx[b0 : b0 + block]
             blk = x[idx]
-            best, code = store.best(blk, tile) if store.count else (
-                np.full(len(idx), -np.inf, dtype=np.float32),
-                np.full(len(idx), KEPT, dtype=np.int64),
+            best, code = (
+                store.best(blk, tile)
+                if store.count
+                else (
+                    np.full(len(idx), -np.inf, dtype=np.float32),
+                    np.full(len(idx), KEPT, dtype=np.int64),
+                )
             )
             dup = best >= cut
             absorber[idx[dup]] = code[dup]
@@ -202,7 +204,9 @@ def _by_row(
             kept.setdefault(own, _Kept(d)).extend(row[None, :], np.array([j]))
 
 
-def exact_leader_dedup(x: np.ndarray, order: np.ndarray, threshold: float, block: int = 1024) -> tuple[np.ndarray, np.ndarray]:
+def exact_leader_dedup(
+    x: np.ndarray, order: np.ndarray, threshold: float, block: int = 1024
+) -> tuple[np.ndarray, np.ndarray]:
     """Reference implementation without blocking (every row compared with every earlier kept row)."""
     probes = np.zeros((len(x), 1), dtype=np.int64)
     return leader_dedup(x, order, probes, threshold, block=block)

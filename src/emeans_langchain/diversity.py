@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
-from typing import Any, Literal
+from typing import Literal
 
 import numpy as np
 from langchain_core.callbacks import Callbacks
@@ -185,4 +185,3 @@ class EMeansDiversityCompressor(BaseDocumentCompressor):
             q = await self._require_embeddings().aembed_query(query)
             self._store_query(query, q)
         return await asyncio.to_thread(self._select, documents, x, q)
-

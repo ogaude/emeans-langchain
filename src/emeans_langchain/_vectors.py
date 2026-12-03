@@ -40,7 +40,7 @@ def _plan(
     missing = [i for i, v in enumerate(vectors) if v is None]
     if missing and cache is not None:
         cached = cache.get_many([documents[i].page_content for i in missing])
-        for i, vector in zip(missing, cached):
+        for i, vector in zip(missing, cached, strict=True):
             vectors[i] = vector
         missing = [i for i in missing if vectors[i] is None]
     return vectors, missing
@@ -56,7 +56,7 @@ def _fill(
     if len(computed) != len(missing):
         msg = f"the embeddings model returned {len(computed)} vectors for {len(missing)} texts"
         raise ValueError(msg)
-    for i, vector in zip(missing, computed):
+    for i, vector in zip(missing, computed, strict=True):
         vectors[i] = vector
         state = getattr(documents[i], "state", None)
         if isinstance(state, dict):  # same reuse contract as langchain-community's stateful documents
@@ -67,9 +67,7 @@ def _fill(
 
 def _require_embeddings(embeddings: Embeddings | None, count: int) -> Embeddings:
     if embeddings is None:
-        msg = (
-            f"{count} document(s) have no embedding in metadata or cache, and no `embeddings` model was given"
-        )
+        msg = f"{count} document(s) have no embedding in metadata or cache, and no `embeddings` model was given"
         raise ValueError(msg)
     return embeddings
 

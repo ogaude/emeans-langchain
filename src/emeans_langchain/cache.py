@@ -53,7 +53,7 @@ class EmbeddingCache:
     def put_many(self, texts: Sequence[str], vectors: Sequence[Sequence[float]]) -> None:
         """Store vectors for texts, evicting the least recently used entries beyond ``maxsize``."""
         with self._lock:
-            for text, vector in zip(texts, vectors):
+            for text, vector in zip(texts, vectors, strict=True):
                 key = self._key(text)
                 self._data[key] = [float(v) for v in vector]
                 self._data.move_to_end(key)

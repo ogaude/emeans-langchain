@@ -7,7 +7,7 @@ import pytest
 from langchain_core.documents import Document
 from sklearn.metrics import adjusted_rand_score
 
-from emeans_langchain import EMeansClusteringFilter, EmbeddingCache, _backend
+from emeans_langchain import EmbeddingCache, EMeansClusteringFilter, _backend
 from emeans_langchain.clustering_filter import select_closest
 from tests.conftest import KeyedEmbeddings, blobs, make_docs
 

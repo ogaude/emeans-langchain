@@ -16,7 +16,15 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 from emeans_langchain import _backend
 from emeans_langchain._dedup_core import KEPT, decode_ref, leader_dedup
-from emeans_langchain._vectors import aget_vectors, as_matrix, doc_ref, get_vectors, l2_normalize, with_metadata
+from emeans_langchain._vectors import (
+    aget_vectors,
+    as_matrix,
+    clamp_k,
+    doc_ref,
+    get_vectors,
+    l2_normalize,
+    with_metadata,
+)
 from emeans_langchain.cache import EmbeddingCache
 
 CLUSTER_KEY = "emeans_cluster_id"
@@ -197,12 +205,12 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
 
     def _block(self, unit: np.ndarray, raw: np.ndarray) -> tuple[np.ndarray, np.ndarray, str, dict[str, Any]]:
         """Return own-cluster labels, unit centroids, backend name and info."""
-        n, d = unit.shape
+        n, _d = unit.shape
         if self.num_clusters is None and n <= self.max_cluster_size:
             return np.zeros(n, dtype=np.int64), unit.mean(axis=0, keepdims=True), "none", {"exact": True}
         data = unit if self.normalize else raw
         k = self.num_clusters if self.num_clusters is not None else max(1, round(math.sqrt(n)))
-        k = min(k, n)
+        k = clamp_k(k, n, what="EMeansDedupTransformer")
         if k == 1:
             labels = np.zeros(n, dtype=np.int64)
             centroids = data.mean(axis=0, keepdims=True)
@@ -225,7 +233,7 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
                 sub_k = min(len(rows), math.ceil(2 * len(rows) / self.max_cluster_size))
                 sub = self._fit(data[rows], sub_k, self.seed + 7919 * (round_ + 1) + int(c))
                 sub_sizes = np.bincount(sub.labels, minlength=sub_k)
-                if sub_sizes.max() >= len(rows):  # no progress (e.g. identical vectors): compare in tiles
+                if int(np.max(sub_sizes)) >= len(rows):  # no progress (e.g. identical vectors): compare in tiles
                     frozen.add(int(c))
                     continue
                 splits += 1
@@ -314,7 +322,7 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
         dropped = {drop.index for drop in drops}
         kept = [i for i in range(n) if i not in dropped]
         info["neighbor_clusters"] = int(probes.shape[1] - 1)
-        return DedupReport(kept, drops, labels.tolist(), int(len(centroids)), backend, info)
+        return DedupReport(kept, drops, labels.tolist(), len(centroids), backend, info)
 
     def _materialize(self, documents: Sequence[Document], report: DedupReport) -> list[Document]:
         absorbed: dict[int, list[dict[str, Any]]] = {}
@@ -335,14 +343,17 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
                 updates[CLUSTER_KEY] = int(report.cluster_ids[i])
             if i in absorbed:
                 updates[DUPLICATES_KEY] = absorbed[i]
-            drop = drop_of.get(i)
-            if drop is not None:
+            proposed = drop_of.get(i)
+            if proposed is not None:
+                drop = proposed
                 if drop.kept_index is not None:
                     target = doc_ref(documents[drop.kept_index], drop.kept_index)
                 else:
                     target = {"reference_id": drop.reference_id}
                 updates[DUPLICATE_OF_KEY] = {**target, "score": drop.score}
-            out.append(with_metadata(documents[i], updates, owner="EMeansDedupTransformer") if updates else documents[i])
+            out.append(
+                with_metadata(documents[i], updates, owner="EMeansDedupTransformer") if updates else documents[i]
+            )
         return out
 
     # ------------------------------------------------------------------ vector-store reference
@@ -392,7 +403,9 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
         hits = list(await asyncio.gather(*(one(row) for row in raw)))
         flat = [doc for found in hits for doc in found]
         vectors = (
-            await aget_vectors(flat, self.embeddings, metadata_key=self.metadata_embedding_key, cache=self.embedding_cache)
+            await aget_vectors(
+                flat, self.embeddings, metadata_key=self.metadata_embedding_key, cache=self.embedding_cache
+            )
             if flat
             else np.zeros((0, raw.shape[1]), dtype=np.float32)
         )
@@ -404,7 +417,9 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
         """Return the proposed drops with their scores, without changing anything."""
         if not documents:
             return DedupReport([], [], [], 0, "none")
-        raw = get_vectors(documents, self.embeddings, metadata_key=self.metadata_embedding_key, cache=self.embedding_cache)
+        raw = get_vectors(
+            documents, self.embeddings, metadata_key=self.metadata_embedding_key, cache=self.embedding_cache
+        )
         store_match = self._query_store(raw) if isinstance(self.reference, VectorStore) else None
         return self._analyse(documents, raw, store_match)
 
