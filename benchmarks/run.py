@@ -164,7 +164,7 @@ def run_dedup_real(args: argparse.Namespace, manifest: dict[str, Any]) -> None:
     truth = bench_data.true_duplicates(corpus)
     lengths = [len(t) for t in corpus.texts]
     configs: list[dict[str, Any]] = [
-        {"label": "exact (one cluster)", "num_clusters": 1, "neighbor_clusters": 0},
+        {"label": "exact (one cluster)", "num_clusters": 1, "neighbor_clusters": 0, "max_cluster_size": 10**9},
         {
             "label": "blocked sqrt(n), 0 neighbours",
             "num_clusters": None,
