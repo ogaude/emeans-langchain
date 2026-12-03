@@ -139,7 +139,14 @@ chunks are compared exactly, without clustering.
   `metadata["embedding"]`) so that the same FP32 cosine threshold applies. With a large batch this
   makes one store query per chunk. `ReferenceVectors` is checked in memory with the same blocking.
 - The threshold depends on the embedding model: 0.92 is a starting point, check it with
-  `mode="report"` on your data.
+  `mode="report"` on your data. On overlapping book chunks embedded with bge-small
+  (BENCHMARKS.md), 0.92 found 66% of the chunks sharing at least 80% of their text with an
+  earlier one, with 98% of drops sharing at least half their text; 0.95 found 32%.
+- Blocking is for large batches. On that 20k-chunk corpus, exact comparison
+  (`num_clusters=1, max_cluster_size=10**9`) took 0.6 s against 1.6 s for blocking, and recalled
+  more (66% against 62%). On 100k synthetic vectors, blocking took 4.7 s with 99% recall. On 1M
+  vectors it took 101 to 244 s on a 10-core CPU, of which e-means training was 26 to 65 s. The
+  rest is the per-row duplicate check, which runs on the CPU even when e-means uses a GPU.
 
 ## Backends, precision and determinism
 

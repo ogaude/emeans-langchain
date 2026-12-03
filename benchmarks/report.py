@@ -250,7 +250,8 @@ def clustering_filter(records: list[dict[str, Any]]) -> list[str]:
     out = [
         "## Clustering filter vs `EmbeddingsClusteringFilter`",
         "",
-        "Same inputs (noisy clusters: unit centres plus Gaussian noise of norm about 0.8, d=384, `num_closest=1`, `sorted=True`), CPU, "
+        "Same inputs (noisy clusters: unit centres plus Gaussian noise of norm about 0.8, d=384, "
+        "`num_closest=1`, `sorted=True`), CPU, "
         "embedding lookups from an in-memory table.",
         "",
     ]

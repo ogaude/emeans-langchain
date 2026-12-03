@@ -121,15 +121,15 @@ Latency per `compress_documents` call (median over 50 queries; p95 in parenthese
 
 ## Clustering filter vs `EmbeddingsClusteringFilter`
 
-Same inputs (well separated but noisy clusters, d=384, `num_closest=1`, `sorted=True`), CPU, embedding lookups from an in-memory table.
+Same inputs (noisy clusters: unit centres plus Gaussian noise of norm about 0.8, d=384, `num_closest=1`, `sorted=True`), CPU, embedding lookups from an in-memory table.
 
-- **dev-cpu**: Intel(R) Core(TM) Ultra 5 225 (10 cores / 10 threads, 30.6 GiB RAM, governor powersave); GPU: none used; CachyOS, kernel 7.3.6-3-cachyos, bare-metal-or-vm; Python 3.12.13; emeans-langchain 0.1.0, faiss-cpu 1.16.0, langchain-core 1.9.0, numpy 2.5.5; BLAS scipy-openblas; git 2a3502a441
+- **dev-cpu**: Intel(R) Core(TM) Ultra 5 225 (10 cores / 10 threads, 30.6 GiB RAM, governor powersave); GPU: none used; CachyOS, kernel 7.3.6-3-cachyos, bare-metal-or-vm; Python 3.12.13; emeans-langchain 0.1.0, faiss-cpu 1.16.0, langchain-core 1.9.0, numpy 2.5.5; BLAS scipy-openblas; git 0008ef8283
 
 | n | k | emeans-langchain | langchain-community (sklearn) | clusters covered (ours / theirs) | ARI ours-sklearn | ARI ours-truth | ARI sklearn-truth |
 |---|---|---|---|---|---|---|---|
-| 100 | 5 | 10.6 ms | 12.8 ms | 3 / 3 | 0.040 | 0.010 | -0.003 |
-| 1,000 | 10 | 66.2 ms | 140.9 ms | 8 / 8 | 0.015 | 0.007 | 0.006 |
-| 10,000 | 50 | 1.02 s | 5.50 s | 35 / 35 | 0.005 | 0.001 | 0.001 |
+| 100 | 5 | 10.6 ms | 8.2 ms | 5 / 5 | 1.000 | 1.000 | 1.000 |
+| 1,000 | 10 | 72.1 ms | 135.0 ms | 10 / 10 | 1.000 | 1.000 | 1.000 |
+| 10,000 | 50 | 1.02 s | 5.39 s | 49 / 46 | 0.907 | 0.975 | 0.930 |
 
 ## Reproduce
 
