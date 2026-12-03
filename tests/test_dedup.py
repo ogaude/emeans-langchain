@@ -258,3 +258,17 @@ def test_deterministic() -> None:
     a, b = t.find_duplicates(docs), t.find_duplicates(docs)
     assert a.kept == b.kept and a.drops == b.drops and a.cluster_ids == b.cluster_ids
     assert a.num_clusters == round(np.sqrt(len(x)))
+
+
+def test_find_duplicates_vectors_matches_documents_path() -> None:
+    x, _ = near_duplicates(1500, 0.2, dim=16, noise=0.2, seed=8)
+    docs = [Document(page_content="x" * (i % 7 + 1), metadata={"embedding": v.tolist()}) for i, v in enumerate(x)]
+    for keep in ("first", "longest"):
+        t = EMeansDedupTransformer(num_clusters=10, keep=keep, device="cpu")
+        a = t.find_duplicates(docs)
+        b = t.find_duplicates_vectors(x, lengths=[len(d.page_content) for d in docs])
+        assert a.kept == b.kept
+        assert a.drops == b.drops
+    with pytest.raises(ValueError, match="needs the text lengths"):
+        EMeansDedupTransformer(keep="longest").find_duplicates_vectors(x)
+    assert EMeansDedupTransformer().find_duplicates_vectors(np.zeros((0, 4))).kept == []

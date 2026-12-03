@@ -142,3 +142,10 @@ def test_gpu_deterministic_mode_repeats() -> None:
     x = blobs(32, 500, dim=128, spread=0.3, seed=1)
     runs = [_backend.fit(x, 32, spherical=True, seed=5, device="cuda", deterministic=True) for _ in range(2)]
     assert np.array_equal(runs[0].labels, runs[1].labels)
+
+
+def test_small_cpu_fits_restore_thread_count() -> None:
+    faiss = _backend.faiss_module()
+    before = faiss.omp_get_max_threads()
+    _backend.fit(blobs(3, 10), 3, spherical=True, seed=0, device="cpu")
+    assert faiss.omp_get_max_threads() == before

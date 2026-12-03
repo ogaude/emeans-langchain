@@ -267,24 +267,27 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
 
     # ------------------------------------------------------------------ core
 
-    def _keep_order(self, documents: Sequence[Document]) -> np.ndarray:
-        n = len(documents)
+    def _keep_order(self, lengths: np.ndarray | None, n: int) -> np.ndarray:
         if self.keep == "longest":
-            lengths = np.array([len(doc.page_content) for doc in documents])
-            return np.lexsort((np.arange(n), -lengths))
+            if lengths is None:
+                msg = 'keep="longest" needs the text lengths'
+                raise ValueError(msg)
+            return np.lexsort((np.arange(n), -np.asarray(lengths)))
         return np.arange(n)
 
     def _analyse(
         self,
-        documents: Sequence[Document],
+        lengths: np.ndarray | None,
         raw: np.ndarray,
         store_match: tuple[np.ndarray, np.ndarray, list[str | None]] | None,
     ) -> DedupReport:
-        n = len(documents)
+        n = len(raw)
         unit = l2_normalize(raw)
+        if self.normalize:
+            raw = unit  # the raw copy is no longer needed: free it early on large batches
         labels, centroids, backend, info = self._block(unit, raw)
         probes = self._probes(unit, labels, centroids, backend)
-        order = self._keep_order(documents)
+        order = self._keep_order(lengths, n)
         ref_x = ref_labels = None
         ref_ids: Sequence[str] = []
         if isinstance(self.reference, ReferenceVectors):
@@ -421,7 +424,29 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
             documents, self.embeddings, metadata_key=self.metadata_embedding_key, cache=self.embedding_cache
         )
         store_match = self._query_store(raw) if isinstance(self.reference, VectorStore) else None
-        return self._analyse(documents, raw, store_match)
+        return self._analyse(_lengths(documents), raw, store_match)
+
+    def find_duplicates_vectors(self, vectors: Any, lengths: Sequence[int] | None = None) -> DedupReport:
+        """Dedup a precomputed ``(n, d)`` matrix directly (no ``Document`` objects).
+
+        Useful for large corpora. ``lengths`` (text lengths) is needed only for ``keep="longest"``.
+        A ``VectorStore`` reference is not supported here; ``ReferenceVectors`` is.
+        """
+        if isinstance(self.reference, VectorStore):
+            msg = "find_duplicates_vectors does not support a VectorStore reference; use ReferenceVectors"
+            raise ValueError(msg)
+        raw = vectors if isinstance(vectors, np.ndarray) else np.asarray(vectors, dtype=np.float32)
+        if raw.ndim != 2:
+            msg = f"vectors must be a 2-D matrix, got shape {raw.shape}"
+            raise ValueError(msg)
+        if len(raw) == 0:
+            return DedupReport([], [], [], 0, "none")
+        raw = np.ascontiguousarray(raw, dtype=np.float32)
+        if not np.isfinite(raw).all():
+            bad = np.flatnonzero(~np.isfinite(raw).all(axis=1))
+            msg = f"embeddings contain NaN or infinite values at row(s) {bad[:10].tolist()}"
+            raise ValueError(msg)
+        return self._analyse(None if lengths is None else np.asarray(lengths), raw, None)
 
     async def afind_duplicates(self, documents: Sequence[Document]) -> DedupReport:
         """Async ``find_duplicates``: async embedding and store calls, computation in a worker thread."""
@@ -431,7 +456,7 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
             documents, self.embeddings, metadata_key=self.metadata_embedding_key, cache=self.embedding_cache
         )
         store_match = await self._aquery_store(raw) if isinstance(self.reference, VectorStore) else None
-        return await asyncio.to_thread(self._analyse, documents, raw, store_match)
+        return await asyncio.to_thread(self._analyse, _lengths(documents), raw, store_match)
 
     def transform_documents(self, documents: Sequence[Document], **kwargs: Any) -> Sequence[Document]:
         """Drop near-duplicates (or, with ``mode="report"``, mark them)."""
@@ -444,6 +469,10 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
         if not documents:
             return []
         return self._materialize(documents, await self.afind_duplicates(documents))
+
+
+def _lengths(documents: Sequence[Document]) -> np.ndarray:
+    return np.array([len(doc.page_content) for doc in documents], dtype=np.int64)
 
 
 def _split(vectors: np.ndarray, hits: list[list[Document]]) -> dict[int, np.ndarray]:

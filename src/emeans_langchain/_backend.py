@@ -38,6 +38,11 @@ EMEANS_ROCM_SUPPORTED = (0, 2, 5), (0, 3, 0)
 KMEANS_PP_MAX_WORK = 1e7
 """With ``init="auto"``, k-means++ seeding is used when ``n * k`` is at most this value."""
 
+SINGLE_THREAD_MAX_WORK = 2e8
+"""CPU fits with ``n * k * d`` up to this run faiss single-threaded: OpenMP start-up costs several
+milliseconds per call, which dominates small (retrieval-sized) problems. Measured crossover on a
+10-core CPU: about 2e8 to 5e8."""
+
 SMALL_NEPOCHS = 20.0
 """Epochs used by ``nepochs=None`` when ``n * k <= KMEANS_PP_MAX_WORK``."""
 
@@ -314,6 +319,22 @@ def fit(
     return _fit_cpu(x, k, spherical=spherical, seed=seed, nepochs=nepochs, init_centroids=init_centroids)
 
 
+@contextlib.contextmanager
+def cpu_threads_for(work: float) -> Iterator[None]:
+    """Run faiss single-threaded for small problems. OpenMP thread counts are per calling thread,
+    so this does not affect fits running concurrently in other threads."""
+    if work > SINGLE_THREAD_MAX_WORK:
+        yield
+        return
+    faiss = faiss_module()
+    previous = faiss.omp_get_max_threads()
+    faiss.omp_set_num_threads(1)
+    try:
+        yield
+    finally:
+        faiss.omp_set_num_threads(previous)
+
+
 def _fit_cpu(
     x: np.ndarray, k: int, *, spherical: bool, seed: int, nepochs: float, init_centroids: np.ndarray | None
 ) -> FitOutput:
@@ -330,10 +351,11 @@ def _fit_cpu(
         capture_assignments=False,
         unused_threshold=unused_threshold(d),
     )
-    centroids, _ = em.train(x, init_centroids=init_centroids)
-    train_ns = time.perf_counter_ns() - start
-    centroids = np.ascontiguousarray(centroids, dtype=np.float32)
-    _, labels = em.assign(x)
+    with cpu_threads_for(float(len(x)) * k * d):
+        centroids, _ = em.train(x, init_centroids=init_centroids)
+        train_ns = time.perf_counter_ns() - start
+        centroids = np.ascontiguousarray(centroids, dtype=np.float32)
+        _, labels = em.assign(x)
     recipe = getattr(em, "recipe", None) or {}
     info = {
         "train_ns": train_ns,

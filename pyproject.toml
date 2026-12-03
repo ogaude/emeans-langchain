@@ -63,6 +63,12 @@ test = [
     "langchain-classic>=1.0.0",
 ]
 lint = ["ruff>=0.8", "mypy>=1.13"]
+bench = [
+    "scikit-learn>=1.5",
+    "scipy>=1.11",
+    "langchain-community>=0.4",
+    "fastembed>=0.5",
+]
 dev = [{ include-group = "test" }, { include-group = "lint" }]
 
 [tool.uv]
