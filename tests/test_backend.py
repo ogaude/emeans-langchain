@@ -149,3 +149,30 @@ def test_small_cpu_fits_restore_thread_count() -> None:
     before = faiss.omp_get_max_threads()
     _backend.fit(blobs(3, 10), 3, spherical=True, seed=0, device="cpu")
     assert faiss.omp_get_max_threads() == before
+
+
+def test_deterministic_context_restores_state_and_sets_cublas(monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+    import types
+
+    calls: list[tuple[bool, bool]] = []
+    state = {"on": False, "warn": True}
+
+    def use(flag: bool, warn_only: bool = False) -> None:
+        calls.append((flag, warn_only))
+        state["on"], state["warn"] = flag, warn_only
+
+    fake = types.SimpleNamespace(
+        version=types.SimpleNamespace(hip=None),
+        are_deterministic_algorithms_enabled=lambda: state["on"],
+        is_deterministic_algorithms_warn_only_enabled=lambda: state["warn"],
+        use_deterministic_algorithms=use,
+    )
+    monkeypatch.delenv("CUBLAS_WORKSPACE_CONFIG", raising=False)
+    with _backend._deterministic(fake, True):
+        assert os.environ["CUBLAS_WORKSPACE_CONFIG"] == ":4096:8"
+        assert state["on"] is True
+        assert _backend._lock.acquire(blocking=False)  # the engine lock stays free for other fits
+        _backend._lock.release()
+    assert "CUBLAS_WORKSPACE_CONFIG" not in os.environ
+    assert calls[-1] == (False, True)

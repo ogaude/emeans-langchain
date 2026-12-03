@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -47,7 +48,12 @@ class ReferenceVectors:
     ids: Sequence[str]
 
     def matrix(self) -> np.ndarray:
-        x = as_matrix(list(np.asarray(self.vectors, dtype=np.float32))) if len(self.ids) else np.zeros((0, 0))
+        vectors = np.asarray(self.vectors, dtype=np.float32)
+        count = 0 if vectors.size == 0 else (len(vectors) if vectors.ndim == 2 else -1)
+        if count != len(self.ids):
+            msg = f"ReferenceVectors: {count if count >= 0 else 'malformed'} vectors but {len(self.ids)} ids"
+            raise ValueError(msg)
+        x = as_matrix(list(vectors)) if count else np.zeros((0, 0), dtype=np.float32)
         if len(x) != len(self.ids):
             msg = f"ReferenceVectors: {len(x)} vectors but {len(self.ids)} ids"
             raise ValueError(msg)
@@ -203,11 +209,14 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
             init=self.init,
         )
 
-    def _block(self, unit: np.ndarray, raw: np.ndarray) -> tuple[np.ndarray, np.ndarray, str, dict[str, Any]]:
-        """Return own-cluster labels, unit centroids, backend name and info."""
+    def _block(
+        self, unit: np.ndarray, raw: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, str, dict[str, Any]]:
+        """Return own-cluster labels, unit centroids, clustering-space centroids, backend name and info."""
         n, _d = unit.shape
         if self.num_clusters is None and n <= self.max_cluster_size:
-            return np.zeros(n, dtype=np.int64), unit.mean(axis=0, keepdims=True), "none", {"exact": True}
+            mean = unit.mean(axis=0, keepdims=True)
+            return np.zeros(n, dtype=np.int64), mean, mean, "none", {"exact": True}
         data = unit if self.normalize else raw
         k = self.num_clusters if self.num_clusters is not None else max(1, round(math.sqrt(n)))
         k = clamp_k(k, n, what="EMeansDedupTransformer")
@@ -237,6 +246,8 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
                     frozen.add(int(c))
                     continue
                 splits += 1
+                if backend == "none":  # num_clusters=1 but the batch was too large: clustering did run
+                    backend, info = sub.backend, {**dict(sub.info), **info}
                 # sub-cluster 0 keeps id c; the others get new ids
                 new_ids = np.concatenate([[c], np.arange(total, total + sub_k - 1)])
                 labels[rows] = new_ids[sub.labels]
@@ -246,10 +257,10 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
                 centroids_list = [all_c]
                 total += sub_k - 1
         info["resplits"] = splits
-        centroids = np.concatenate(centroids_list)
-        norms = np.linalg.norm(centroids, axis=1, keepdims=True)
-        centroids = np.ascontiguousarray(centroids / np.where(norms > 0, norms, 1), dtype=np.float32)
-        return labels, centroids, backend, info
+        space = np.ascontiguousarray(np.concatenate(centroids_list), dtype=np.float32)
+        norms = np.linalg.norm(space, axis=1, keepdims=True)
+        centroids = np.ascontiguousarray(space / np.where(norms > 0, norms, 1), dtype=np.float32)
+        return labels, centroids, space, backend, info
 
     def _probes(self, unit: np.ndarray, labels: np.ndarray, centroids: np.ndarray, backend: str) -> np.ndarray:
         k = len(centroids)
@@ -285,7 +296,7 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
         unit = l2_normalize(raw)
         if self.normalize:
             raw = unit  # the raw copy is no longer needed: free it early on large batches
-        labels, centroids, backend, info = self._block(unit, raw)
+        labels, centroids, space, backend, info = self._block(unit, raw)
         probes = self._probes(unit, labels, centroids, backend)
         order = self._keep_order(lengths, n)
         ref_x = ref_labels = None
@@ -297,7 +308,10 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
                     msg = f"reference vectors have dimension {ref_raw.shape[1]} but documents have {unit.shape[1]}"
                     raise ValueError(msg)
                 ref_x = l2_normalize(ref_raw)
-                ref_labels = _backend.nearest_centroids(ref_x, centroids, 1)[:, 0]
+                if self.normalize:
+                    ref_labels = _backend.nearest_centroids(ref_x, centroids, 1)[:, 0]
+                else:  # input rows were labelled by L2 on raw vectors: file reference rows the same way
+                    ref_labels = _backend.nearest_centroids(ref_raw, space, 1, metric="l2")[:, 0]
                 ref_ids = list(self.reference.ids)
         drops: list[DuplicateDrop] = []
         absorber = np.full(n, KEPT, dtype=np.int64)
@@ -385,7 +399,11 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
                 matched[i] = True
                 sims[i] = min(1.0, float(s[a]))
                 hit = found[a]
-                ids[i] = hit.id or (str(hit.metadata["source"]) if "source" in hit.metadata else None)
+                ids[i] = (
+                    hit.id
+                    or (str(hit.metadata["source"]) if "source" in hit.metadata else None)
+                    or "sha256:" + hashlib.sha256(hit.page_content.encode()).hexdigest()[:16]
+                )
         return matched, sims, ids
 
     def _query_store(self, raw: np.ndarray) -> tuple[np.ndarray, np.ndarray, list[str | None]]:

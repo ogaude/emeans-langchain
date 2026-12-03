@@ -11,6 +11,7 @@ import importlib
 import importlib.metadata
 import importlib.util
 import logging
+import os
 import threading
 import time
 from collections.abc import Iterator
@@ -50,6 +51,7 @@ DEFAULT_GPU_THRESHOLD = 1e10
 """With ``device="auto"``, a GPU is used only when ``n * k`` reaches this value."""
 
 _lock = threading.RLock()
+_deterministic_lock = threading.Lock()
 _cache: dict[str, Any] = {}
 _logged: set[str] = set()
 
@@ -369,16 +371,28 @@ def _fit_cpu(
 
 @contextlib.contextmanager
 def _deterministic(torch: Any, enabled: bool) -> Iterator[None]:
+    """Request PyTorch deterministic algorithms while training (process-wide setting).
+
+    On CUDA builds cuBLAS also needs ``CUBLAS_WORKSPACE_CONFIG``; it is set for the duration when
+    unset (as emeans-haystack does), and not on ROCm builds. A dedicated lock serialises
+    deterministic fits without blocking the engine-loading lock that other fits use.
+    """
     if not enabled:
         yield
         return
-    with _lock:
+    with _deterministic_lock:
         previous = torch.are_deterministic_algorithms_enabled()
+        previous_warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
+        set_cublas = getattr(torch.version, "hip", None) is None and "CUBLAS_WORKSPACE_CONFIG" not in os.environ
+        if set_cublas:
+            os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
         torch.use_deterministic_algorithms(True)
         try:
             yield
         finally:
-            torch.use_deterministic_algorithms(previous)
+            torch.use_deterministic_algorithms(previous, warn_only=previous_warn_only)
+            if set_cublas:
+                os.environ.pop("CUBLAS_WORKSPACE_CONFIG", None)
 
 
 def _fit_gpu(
@@ -464,11 +478,18 @@ def gpu_assign(centroids: np.ndarray, x: np.ndarray, *, spherical: bool, chunk: 
 
 
 def nearest_centroids(
-    x: np.ndarray, centroids: np.ndarray, m: int, *, backend: str = "cpu", chunk: int = 16384
+    x: np.ndarray,
+    centroids: np.ndarray,
+    m: int,
+    *,
+    backend: str = "cpu",
+    chunk: int = 16384,
+    metric: Literal["ip", "l2"] = "ip",
 ) -> np.ndarray:
-    """Return the ``m`` most similar centroids (inner product, FP32) for every unit-norm row."""
+    """Return the ``m`` nearest centroids of every row, FP32: largest inner product (unit-norm rows)
+    or, with ``metric="l2"``, smallest Euclidean distance."""
     m = max(1, min(m, len(centroids)))
-    if backend == "gpu":
+    if backend == "gpu" and metric == "ip":
         torch = _torch()
         c = torch.from_numpy(np.ascontiguousarray(centroids, dtype=np.float32)).to("cuda")
         out = np.empty((len(x), m), dtype=np.int64)
@@ -481,6 +502,6 @@ def nearest_centroids(
         np.ascontiguousarray(x, dtype=np.float32),
         np.ascontiguousarray(centroids, dtype=np.float32),
         m,
-        metric=faiss.METRIC_INNER_PRODUCT,
+        metric=faiss.METRIC_INNER_PRODUCT if metric == "ip" else faiss.METRIC_L2,
     )
     return np.asarray(idx, dtype=np.int64)

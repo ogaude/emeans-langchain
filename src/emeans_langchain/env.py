@@ -188,10 +188,17 @@ def _blas() -> dict[str, Any] | None:
 
 
 def _own_git_sha() -> str | None:
-    here = Path(__file__).resolve().parent
-    for parent in (here, *here.parents):
-        if (parent / ".git").exists():
-            return _run("git", "-C", str(parent), "rev-parse", "HEAD")
+    # Only a source checkout of this project counts: an installed copy may sit inside another
+    # (possibly private) repository, whose commit must not be reported.
+    root = Path(__file__).resolve().parents[2]  # <root>/src/emeans_langchain/env.py
+    pyproject = root / "pyproject.toml"
+    if (root / ".git").exists() and pyproject.exists():
+        try:
+            ours = 'name = "emeans-langchain"' in pyproject.read_text(encoding="utf-8")
+        except OSError:
+            ours = False
+        if ours:
+            return _run("git", "-C", str(root), "rev-parse", "HEAD")
     data = _direct_url("emeans-langchain")
     if data and isinstance(data.get("vcs_info"), dict):
         commit = data["vcs_info"].get("commit_id")

@@ -55,3 +55,16 @@ def test_cli_prints_json() -> None:
         check=True,
     )
     assert json.loads(out.stdout)["host_alias"] == "ci"
+
+
+def test_git_sha_not_taken_from_an_unrelated_parent_repository(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    outer = tmp_path / "private-project"
+    pkg = outer / ".venv" / "lib" / "site-packages" / "emeans_langchain"
+    pkg.mkdir(parents=True)
+    (outer / ".git").mkdir()
+    monkeypatch.setattr(env, "__file__", str(pkg / "env.py"))
+    called = []
+    monkeypatch.setattr(env, "_run", lambda *cmd: called.append(cmd) or "deadbeef")
+    monkeypatch.setattr(env, "_direct_url", lambda dist: None)
+    assert env._own_git_sha() is None
+    assert called == []

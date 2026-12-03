@@ -272,3 +272,52 @@ def test_find_duplicates_vectors_matches_documents_path() -> None:
     with pytest.raises(ValueError, match="needs the text lengths"):
         EMeansDedupTransformer(keep="longest").find_duplicates_vectors(x)
     assert EMeansDedupTransformer().find_duplicates_vectors(np.zeros((0, 4))).kept == []
+
+
+def test_num_clusters_one_on_large_batch_reports_clustering() -> None:
+    x, _ = near_duplicates(3000, 0.1, dim=16, noise=0.1, seed=12)
+    report = EMeansDedupTransformer(num_clusters=1, max_cluster_size=1000, device="cpu").find_duplicates_vectors(x)
+    assert report.info["resplits"] > 0
+    assert report.backend == "cpu"
+    assert "train_ns" in report.info
+
+
+def test_reference_labels_follow_raw_geometry_without_normalize() -> None:
+    rng = np.random.default_rng(0)
+    # Two clusters that differ by length, not direction: cosine filing would mix them up.
+    base = rng.standard_normal((1, 8)).astype(np.float32)
+    small = base + 0.01 * rng.standard_normal((400, 8)).astype(np.float32)
+    large = 10 * base + 0.1 * rng.standard_normal((400, 8)).astype(np.float32)
+    other = rng.standard_normal((400, 8)).astype(np.float32) * 3
+    x = np.vstack([small, large, other]).astype(np.float32)
+    ref = ReferenceVectors(vectors=x[[5, 405, 805]], ids=["a", "b", "c"])
+    t = EMeansDedupTransformer(normalize=False, num_clusters=3, neighbor_clusters=0, threshold=0.9999, reference=ref)
+    report = t.find_duplicates_vectors(x)
+    by_ref = {d.index: d.reference_id for d in report.drops if d.reference_id is not None}
+    assert by_ref.get(805) == "c"
+
+
+def test_reference_vectors_count_must_match_ids() -> None:
+    docs, emb = make_docs(blobs(2, 1, dim=8))
+    with pytest.raises(ValueError, match="vectors but 0 ids"):
+        EMeansDedupTransformer(embeddings=emb, reference=ReferenceVectors([[1.0] * 8], [])).transform_documents(docs)
+    assert (
+        len(EMeansDedupTransformer(embeddings=emb, reference=ReferenceVectors([], [])).transform_documents(docs)) == 2
+    )
+
+
+def test_vector_store_hit_without_id_gets_content_hash() -> None:
+    x = blobs(2, 1, dim=8)
+    emb = KeyedEmbeddings({"doc-0": x[0].tolist(), "doc-1": x[1].tolist(), "indexed": x[0].tolist()})
+
+    class NoIdStore(InMemoryVectorStore):
+        def similarity_search_by_vector(self, embedding, k=4, **kwargs):
+            return [Document(page_content=d.page_content) for d in super().similarity_search_by_vector(embedding, k)]
+
+    store = NoIdStore(embedding=emb)
+    store.add_documents([Document(page_content="indexed")])
+    report = EMeansDedupTransformer(embeddings=emb, reference=store).find_duplicates(
+        [Document(page_content="doc-0"), Document(page_content="doc-1")]
+    )
+    assert len(report.drops) == 1
+    assert report.drops[0].reference_id.startswith("sha256:")
