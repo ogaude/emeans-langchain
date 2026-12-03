@@ -1,0 +1,28 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - unreleased
+
+### Added
+
+- `EMeansClusteringFilter`: drop-in replacement for langchain-community's
+  `EmbeddingsClusteringFilter` (same parameters, defaults and selection rules), clustering with
+  e-means; parity tests against the original.
+- `EMeansDiversityCompressor`: diversity reranker for `ContextualCompressionRetriever`, reusing
+  vectors from document metadata and an optional `EmbeddingCache`.
+- `EMeansDedupTransformer`: ingest-time near-duplicate removal (e-means blocking, FP32 cosine
+  check), `keep="first" | "longest"`, `mode="report"`, `find_duplicates()` /
+  `find_duplicates_vectors()`, incremental ingestion against `ReferenceVectors` or a LangChain
+  `VectorStore`, re-splitting of oversized clusters and memory-bounded similarity blocks.
+- Backends: CPU e-means from faiss-cpu (default), GPU through `emeans-rocm` (`[rocm]`) or stock
+  faiss e-means with torch (`[gpu]`); `device`, `precision`, `init`, `nepochs`, `deterministic`.
+- `python -m emeans_langchain.env`: sanitised platform manifest for bug reports and benchmarks.
+- Benchmark scripts (`benchmarks/`) with JSONL results and a generated `BENCHMARKS.md`.
+
+[Unreleased]: https://github.com/ogaude/emeans-langchain/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/ogaude/emeans-langchain/releases/tag/v0.1.0

@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked
+      - run: uv run ruff format --check src tests benchmarks
+      - run: uv run ruff check src tests benchmarks
+      - run: uv run mypy
+
+  test:
+    # CPU only: GPU tests are marked and skip themselves without a GPU.
+    name: test (py${{ matrix.python }}, langchain-core ${{ matrix.core }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.14"]
+        core: ["oldest", "latest"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: |
+          uv venv --python ${{ matrix.python }}
+          PIN=""
+          if [ "${{ matrix.core }}" = "oldest" ]; then PIN="langchain-core==1.0.0"; fi
+          uv pip install -e . $PIN pytest pytest-asyncio scikit-learn langchain-community "langchain-classic>=1.0.0"
+          uv pip list | grep -Ei "langchain|numpy|faiss"
+      - name: Test
+        run: uv run --no-sync pytest -q -ra
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv build
+      - name: Install the wheel in a clean CPU environment
+        run: |
+          uv venv /tmp/wheel-env
+          VIRTUAL_ENV=/tmp/wheel-env uv pip install dist/*.whl
+          /tmp/wheel-env/bin/python -c "import emeans_langchain, sys; assert 'torch' not in sys.modules; print(emeans_langchain.__version__)"
+          /tmp/wheel-env/bin/python -m emeans_langchain.env --alias ci --no-gpu > /dev/null
