@@ -151,7 +151,8 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
     gpu_threshold: float = _backend.DEFAULT_GPU_THRESHOLD
     """With ``device="auto"``, use a GPU only when ``n * k`` reaches this value."""
     block_size: int = 1024
-    """Rows compared per matrix product; bounds peak memory, not results."""
+    """Rows compared per matrix product; bounds peak memory (about ``block_size * 8192`` floats),
+    not results. A GPU uses blocks of at least 4096 rows."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 

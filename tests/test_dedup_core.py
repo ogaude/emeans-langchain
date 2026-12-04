@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import tracemalloc
 from collections.abc import Callable
 from typing import Any
 
@@ -247,3 +248,98 @@ def test_single_probe_identical_pile(device: str) -> None:
     assert (absorber[1:3000] == 0).all()
     assert (absorber[3000:] == core.KEPT).all()
     assert absorber[0] == core.KEPT
+
+
+# ---------------------------------------------------------------- dense clusters (review findings)
+
+
+def _tie_vectors(rng: np.random.Generator, n: int, d: int) -> np.ndarray:
+    """Unit vectors with four entries of +-0.5: every dot product is exact, so ties are frequent."""
+    x = np.zeros((n, d), np.float32)
+    for i in range(n):
+        idx = rng.choice(d, 4, replace=False)
+        x[i, idx] = rng.choice([-0.5, 0.5], 4) if rng.random() < 0.3 else 0.5
+    return x
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+def test_fuzz_exact_ties_against_row_loop(device: str) -> None:
+    """Random probes, keep orders, references, ``top``, blocks and tiles (tiny blocks trigger the
+    dense-cluster route often); exact dot products make every tie-break visible."""
+    for seed in range(300 if device == "cpu" else 80):
+        rng = np.random.default_rng(seed)
+        n, d, k, p = int(rng.integers(1, 60)), int(rng.integers(5, 8)), int(rng.integers(1, 5)), int(rng.integers(1, 4))
+        x = _tie_vectors(rng, n, d)
+        probes = rng.integers(0, k, (n, p)).astype(np.int64)
+        order = rng.permutation(n)[: int(rng.integers(0, n + 1))]
+        ref_x = ref_labels = None
+        if rng.random() < 0.5:
+            nr = int(rng.integers(1, 10))
+            ref_x, ref_labels = _tie_vectors(rng, nr, d), rng.integers(0, k + 1, nr).astype(np.int64)
+        threshold = float(rng.choice([0.25, 0.5, 0.75, 1.0]))
+        want = _run(core._by_row_loop, x, order, probes, threshold, ref_x, ref_labels)
+        kw = {"top": int(rng.integers(1, 4)), "block": int(rng.integers(1, 20)), "tile": int(rng.integers(1, 20))}
+        got = _run(core._by_row, x, order, probes, threshold, ref_x, ref_labels, device=device, **kw)
+        assert np.array_equal(got[0], want[0]), f"seed {seed}"
+        np.testing.assert_allclose(got[1], want[1], atol=1e-6)
+
+
+def _blob(n: int, seed: int = 0) -> np.ndarray:
+    """A dense blob: median similarity about 0.97, so with threshold 0.9 nearly all pairs qualify."""
+    rng = np.random.default_rng(seed)
+    centre = rng.standard_normal(64)
+    x = centre + 0.15 * rng.standard_normal((n, 64))
+    return (x / np.linalg.norm(x, axis=1, keepdims=True)).astype(np.float32)
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+def test_dense_blob_takes_the_kept_rows_route(device: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    x = _blob(9000)  # more rows than one GPU block (4096), so the dense route can trigger there too
+    rng = np.random.default_rng(1)
+    probes = np.zeros((len(x), 2), dtype=np.int64)
+    probes[:, 1] = rng.integers(0, 3, len(x))  # a few rows also probe two small clusters
+    probes[::50, 0] = 1 + rng.integers(0, 2, len(probes[::50]))
+    ref_x, ref_labels = x[:5] * 0.999 + 0.001, np.zeros(5, dtype=np.int64)
+    ref_x = (ref_x / np.linalg.norm(ref_x, axis=1, keepdims=True)).astype(np.float32)
+    order = rng.permutation(len(x))
+    calls = []
+    original = core._search_dense
+    monkeypatch.setattr(core, "_search_dense", lambda *a: calls.append(1) or original(*a))
+    want = _run(core._by_row_loop, x, order, probes, 0.9, ref_x, ref_labels)
+    got = _run(core._by_row, x, order, probes, 0.9, ref_x, ref_labels, block=256, device=device)
+    assert calls, "the dense cluster was not routed to the kept-rows search"
+    _assert_same(x, ref_x, got, want, ties=False)
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+def test_identical_pile_is_linear_and_memory_bounded(device: str) -> None:
+    n, d = 16_000, 64
+    x = np.tile(np.eye(d, dtype=np.float32)[:1], (n, 1))
+    for p in (1, 2):
+        tracemalloc.start()
+        absorber, _ = core.leader_dedup(x, np.arange(n), np.zeros((n, p), dtype=np.int64), 0.9, device=device)
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        assert absorber[0] == core.KEPT
+        assert (absorber[1:] == 0).all()
+        assert peak < 120 * 2**20  # was about 560 MB before the dense route; an n x n matrix is 1 GB
+
+
+@pytest.mark.gpu
+@pytest.mark.filterwarnings("ignore:bgemm_internal_cublaslt error:UserWarning")  # ROCm: no reduced-precision path
+def test_gpu_reduced_precision_products_are_verified_on_cpu() -> None:
+    import torch
+
+    previous = torch.get_float32_matmul_precision()
+    torch.set_float32_matmul_precision("high")
+    try:
+        x, _ = near_duplicates(1500, 0.3, dim=24, noise=0.25, seed=0)
+        probes = _clustered_probes(x, 25, 2, 0)
+        order = np.arange(len(x))
+        assert core._GpuSims(x).verify
+        got = _run(core._by_row, x, order, probes, 0.92, device="gpu")
+        for i in np.flatnonzero(got[0] != core.KEPT):  # every drop is backed by an FP32 CPU similarity
+            assert float(x[i] @ x[got[0][i]]) >= 0.92 - core.TOL
+        _assert_same(x, None, got, _run(core._by_row_loop, x, order, probes, 0.92), ties=False)
+    finally:
+        torch.set_float32_matmul_precision(previous)
