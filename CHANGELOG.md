@@ -24,6 +24,9 @@ All notable changes to this project are documented here. The format follows
 - `python -m emeans_langchain.env`: sanitised platform manifest for bug reports and benchmarks.
 - `device="auto"` moves to the GPU at `n * k >= 1e6` (`gpu_threshold`), from GPU measurements
   on an RX 9060 XT; retrieval-sized inputs stay on the CPU.
+- The duplicate check with `neighbor_clusters >= 1` compares candidates with matrix products and
+  resolves the leader rule only over rows that have candidates (same result as the row-by-row
+  rule; 1M rows: 104 s instead of 244 s on a 10-core CPU, 21 s instead of 112 s with a GPU).
 - Benchmark scripts (`benchmarks/`) with JSONL results and a generated `BENCHMARKS.md`.
 
 [Unreleased]: https://github.com/ogaude/emeans-langchain/compare/v0.1.0...HEAD
