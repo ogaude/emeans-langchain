@@ -250,6 +250,10 @@ def test_find_duplicates_vectors_matches_documents_path() -> None:
     with pytest.raises(ValueError, match="needs the text lengths"):
         EMeansDedupTransformer(keep="longest").find_duplicates_vectors(x)
     assert EMeansDedupTransformer().find_duplicates_vectors(np.zeros((0, 4))).kept == []
+    # As in 0.1.1: lengths are ignored with keep="first", whatever their count.
+    assert EMeansDedupTransformer(device="cpu").find_duplicates_vectors(x, lengths=[1, 2]).kept == (
+        EMeansDedupTransformer(device="cpu").find_duplicates_vectors(x).kept
+    )
 
 
 def test_num_clusters_one_on_large_batch_reports_clustering() -> None:

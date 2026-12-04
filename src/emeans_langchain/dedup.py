@@ -259,7 +259,8 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
         if isinstance(self.reference, VectorStore):
             msg = "find_duplicates_vectors does not support a VectorStore reference; use ReferenceVectors"
             raise ValueError(msg)
-        return dedup(vectors, lengths=lengths, **self._settings())
+        # As in 0.1.1, lengths are ignored unless keep="longest" (emeans-core checks them otherwise).
+        return dedup(vectors, lengths=lengths if self.keep == "longest" else None, **self._settings())
 
     async def afind_duplicates(self, documents: Sequence[Document]) -> DedupReport:
         """Async ``find_duplicates``: async embedding and store calls, computation in a worker thread."""
