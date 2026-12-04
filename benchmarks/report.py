@@ -22,7 +22,13 @@ BACKENDS = (("cpu", "fp32"), ("cuda", "fp32"), ("cuda", "bf16"), ("cuda", "fp16"
 RERANK_N = (20, 50, 100)
 RERANK_D = (384, 768)
 FILTER_CASES = ((100, 5), (1000, 10), (10000, 50))
-REAL_CONFIGS = ("exact (one cluster)", "blocked sqrt(n), 0 neighbours", "blocked sqrt(n), 1 neighbour")
+REAL_CONFIGS = (
+    "exact (one cluster)",
+    "blocked sqrt(n), 0 neighbours",
+    "blocked sqrt(n), 1 neighbour",
+    "blocked sqrt(n), 2 neighbours",
+)
+NEIGHBOURS = (0, 1, 2)
 
 METHODOLOGY = """\
 ## Methodology
@@ -141,8 +147,12 @@ def _verdict(fp32: dict[str, Any] | None, low: dict[str, Any] | None) -> str:
     return f"not safe here ({detail})"
 
 
+def _neighbours(record: dict[str, Any]) -> int:
+    return int(record.get("params", {}).get("neighbor_clusters", 1))
+
+
 def dedup_synth(records: list[dict[str, Any]]) -> list[str]:
-    rows = [r for r in records if r.get("workload") == "dedup-synth"]
+    rows = [r for r in records if r.get("workload") == "dedup-synth" and _neighbours(r) == 1]
     out = [
         "## Dedup, synthetic vectors",
         "",
@@ -199,6 +209,43 @@ def dedup_synth(records: list[dict[str, Any]]) -> list[str]:
     return out
 
 
+def dedup_tradeoff(records: list[dict[str, Any]]) -> list[str]:
+    rows = [r for r in records if r.get("workload") == "dedup-synth"]
+    exact_rows = [r for r in records if r.get("workload") == "dedup-synth-exact"]
+    out = [
+        "### Recall against the exact leader rule",
+        "",
+        "Same synthetic data, GPU, FP32. *Exact* compares every row with every earlier kept row (timed "
+        "once). *Found* is the share of the exact rule's drops that blocking also makes; recall is "
+        "against the injected copies. Searching more neighbouring clusters finds more of them at a "
+        "time cost.",
+        "",
+        "| n | d | exact: time, recall | "
+        + " | ".join(f"{nb} neighbour{'s' if nb != 1 else ''}: time, recall, found" for nb in NEIGHBOURS)
+        + " |",
+        "|" + "---|" * (3 + len(NEIGHBOURS)),
+    ]
+    for n in SYNTH_SIZES:
+        for d in SYNTH_DIMS:
+            exact = _latest(exact_rows, n=n, d=d, device="cuda")
+            cells = [
+                f"{_ms(exact)}, {_pct(exact['quality']['recall'])}"
+                if exact and exact.get("status") == "ok"
+                else NOT_RUN
+            ]
+            for nb in NEIGHBOURS:
+                record = _latest([r for r in rows if _neighbours(r) == nb], n=n, d=d, device="cuda", precision="fp32")
+                q = (record or {}).get("quality", {})
+                if record is None or record.get("status") != "ok":
+                    cells.append(NOT_RUN)
+                elif "share_of_exact_drops" in q:
+                    cells.append(f"{_ms(record)}, {_pct(q['recall'])}, {_pct(q['share_of_exact_drops'])}")
+                else:
+                    cells.append(f"{_ms(record)}, {_pct(q['recall'])}, -")
+            out.append(f"| {n:,} | {d} | " + " | ".join(cells) + " |")
+    return out
+
+
 def dedup_real(records: list[dict[str, Any]]) -> list[str]:
     rows = [r for r in records if r.get("workload") == "dedup-real"]
     source = next((r["params"].get("dataset") for r in rows if r.get("params", {}).get("dataset")), None)
@@ -211,12 +258,13 @@ def dedup_real(records: list[dict[str, Any]]) -> list[str]:
             f"A chunk is a true duplicate when it shares >= {int(100 * source['duplicate_overlap'])}% of its text "
             "with an earlier chunk. *Precision* counts drops whose absorber shares >= 80% of the text; "
             "*loose precision* >= 50%. Repeated passages inside a book (refrains, headings) count as false "
-            "positives here, so precision is a lower bound."
+            "positives here, so precision is a lower bound. *Found* is the share of the exact configuration's "
+            "drops that the configuration also makes."
         )
     out += [""] + (_platforms(rows) or ["- no results yet"]) + [""]
     out += [
-        "| threshold | configuration | backend | time | precision | loose precision | recall | drops |",
-        "|---|---|---|---|---|---|---|---|",
+        "| threshold | configuration | backend | time | precision | loose precision | recall | found | drops |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     thresholds = sorted({r["params"]["threshold"] for r in rows}) or [0.92, 0.95]
     for threshold in thresholds:
@@ -226,12 +274,13 @@ def dedup_real(records: list[dict[str, Any]]) -> list[str]:
                     continue
                 record = _latest(rows, threshold=threshold, config=config, device=dev, precision=p)
                 if record is None or record.get("status") != "ok":
-                    out.append(f"| {threshold} | {config} | {dev} {p} | {_ms(record)} | | | | |")
+                    out.append(f"| {threshold} | {config} | {dev} {p} | {_ms(record)} | | | | | |")
                     continue
                 q = record["quality"]
                 out.append(
                     f"| {threshold} | {config} | {dev} {p} | {_ms(record)} | {_pct(q['precision'])} | "
-                    f"{_pct(q['precision_overlap_ge_0.5'])} | {_pct(q['recall'])} | {q['drops']} |"
+                    f"{_pct(q['precision_overlap_ge_0.5'])} | {_pct(q['recall'])} | "
+                    f"{_pct(q.get('share_of_exact_drops')) if 'share_of_exact_drops' in q else '-'} | {q['drops']} |"
                 )
     return out
 
@@ -308,7 +357,7 @@ def render(records: list[dict[str, Any]]) -> str:
         "",
         METHODOLOGY,
     ]
-    for section in (dedup_synth, dedup_real, rerank, clustering_filter):
+    for section in (dedup_synth, dedup_tradeoff, dedup_real, rerank, clustering_filter):
         lines += [*section(records), ""]
     lines += [
         "## Reproduce",

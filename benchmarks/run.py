@@ -118,16 +118,66 @@ def _dedup_synthetic_quality(report: Any, group: np.ndarray) -> dict[str, Any]:
     }
 
 
+def _exact_drops(x: np.ndarray, threshold: float, device: str) -> tuple[dict[int, int], float]:
+    """Exact leader rule (every row against every earlier kept row), keep order = row order.
+
+    Runs the multi-probe check with a single cluster that every row probes, which gives the
+    leader rule's answer (tests check it against the row-by-row loop); on a GPU its products run there."""
+    from emeans_langchain._dedup_core import KEPT, leader_dedup
+
+    n = len(x)
+    start = time.perf_counter()
+    absorber, _ = leader_dedup(
+        x, np.arange(n), np.zeros((n, 2), dtype=np.int64), threshold, device="gpu" if device == "cuda" else "cpu"
+    )
+    seconds = time.perf_counter() - start
+    dropped = np.flatnonzero(absorber != KEPT)
+    return dict(zip(dropped.tolist(), absorber[dropped].tolist(), strict=True)), seconds
+
+
 def run_dedup_synth(args: argparse.Namespace, manifest: dict[str, Any]) -> None:
     for n in args.sizes:
         for d in args.dims:
             gc.collect()
             data = bench_data.synthetic(n, d, dup_rate=args.dup_rate, seed=args.seed)
             ref_fit = None
-            for precision in args.precisions:
+            exact: set[int] | None = None
+            if args.exact_baseline:
+                threshold = EMeansDedupTransformer().threshold
+                params = {"n": n, "d": d, "device": args.device, "precision": "fp32", "threshold": threshold}
+                params["method"] = "exact leader rule, one cluster probed by every row (timed once)"
+                params["data_seed"] = args.seed
+                try:
+                    found, seconds = _exact_drops(data.x, threshold, args.device)
+                    exact = set(found)
+                    tp = sum(1 for i, k in found.items() if data.group[i] == data.group[k])
+                    ideal = len(data.group) - len(np.unique(data.group))
+                    quality = {
+                        "drops": len(found),
+                        "true_drops": tp,
+                        "ideal_drops": int(ideal),
+                        "precision": tp / len(found) if found else 1.0,
+                        "recall": tp / ideal if ideal else 1.0,
+                    }
+                    _record(
+                        args,
+                        manifest,
+                        "dedup-synth-exact",
+                        params=params,
+                        quality=quality,
+                        status="ok",
+                        timing={"end_to_end_ms": {"median": 1e3 * seconds, "n": 1}, "embedding_included": False},
+                    )
+                except Exception as error:
+                    _record(args, manifest, "dedup-synth-exact", params=params, status="error", error=_err(error))
+            for neighbors, precision in [(nb, p) for nb in args.neighbors for p in args.precisions]:
                 if args.device == "cpu" and precision != "fp32":
                     continue
-                t = EMeansDedupTransformer(device=args.device, precision=precision, seed=args.seed)
+                if neighbors != 1 and precision != "fp32":
+                    continue  # the neighbour sweep is a recall/time trade-off: FP32 only
+                t = EMeansDedupTransformer(
+                    device=args.device, precision=precision, seed=args.seed, neighbor_clusters=neighbors
+                )
                 params = _dedup_params(
                     t, n, d, dup_rate=args.dup_rate, noise_scale=list(data.noise), data_seed=args.seed
                 )
@@ -142,7 +192,10 @@ def run_dedup_synth(args: argparse.Namespace, manifest: dict[str, Any]) -> None:
                     )
                     quality = _dedup_synthetic_quality(report, data.group)
                     quality["backend_used"] = report.backend
-                    if args.precision_metrics:
+                    if exact is not None:
+                        ours = {drop.index for drop in report.drops}
+                        quality["share_of_exact_drops"] = len(ours & exact) / len(exact) if exact else 1.0
+                    if args.precision_metrics and neighbors == 1:
                         k = report.num_clusters
                         if ref_fit is None:
                             ref_fit = _backend.fit(data.x, k, spherical=True, seed=args.seed, device="cpu")
@@ -177,8 +230,18 @@ def run_dedup_real(args: argparse.Namespace, manifest: dict[str, Any]) -> None:
             "neighbor_clusters": 1,
             "max_cluster_size": 1024,
         },
+        {
+            "label": "blocked sqrt(n), 2 neighbours",
+            "num_clusters": None,
+            "neighbor_clusters": 2,
+            "max_cluster_size": 1024,
+        },
     ]
     for threshold in args.thresholds:
+        exact_t = EMeansDedupTransformer(
+            device="cpu", threshold=threshold, num_clusters=1, neighbor_clusters=0, max_cluster_size=10**9
+        )
+        exact = {drop.index for drop in exact_t.find_duplicates_vectors(corpus.x, lengths=lengths).drops}
         for cfg in configs:
             for precision in args.precisions:
                 if args.device == "cpu" and precision != "fp32":
@@ -216,6 +279,7 @@ def run_dedup_real(args: argparse.Namespace, manifest: dict[str, Any]) -> None:
                         "precision": strict / len(dropped) if dropped else 1.0,
                         "precision_overlap_ge_0.5": loose / len(dropped) if dropped else 1.0,
                         "recall": len(dropped & truth) / len(truth) if truth else 1.0,
+                        "share_of_exact_drops": len(dropped & exact) / len(exact) if exact else 1.0,
                         "num_clusters": report.num_clusters,
                         "backend_used": report.backend,
                     }
@@ -353,6 +417,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sizes", default="100000,1000000", help="dedup-synth row counts")
     parser.add_argument("--dims", default="384,768,1024", help="dedup-synth dimensions")
     parser.add_argument("--dup-rate", type=float, default=0.1)
+    parser.add_argument("--neighbors", default="1", help="dedup-synth neighbor_clusters values (comma list)")
+    parser.add_argument(
+        "--exact-baseline", action="store_true", help="dedup-synth: also run the exact leader rule (slow on a CPU)"
+    )
     parser.add_argument("--thresholds", default="0.92,0.95", help="dedup-real cosine thresholds")
     parser.add_argument("--warmup", type=int, default=1)
     parser.add_argument("--repeats", type=int, default=5)
@@ -365,6 +433,7 @@ def main(argv: list[str] | None = None) -> int:
     args.precisions = [p.strip() for p in args.precisions.split(",") if p.strip()]
     args.sizes = [int(v) for v in args.sizes.split(",")]
     args.dims = [int(v) for v in args.dims.split(",")]
+    args.neighbors = [int(v) for v in args.neighbors.split(",")]
     args.thresholds = [float(v) for v in args.thresholds.split(",")]
     args.out = args.out or harness.default_output(args.alias)
     manifest = collect_env(args.alias, include_gpu=args.device == "cuda")
