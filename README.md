@@ -186,12 +186,13 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
 
 - `device="auto"` (default) uses a GPU only when one is visible to torch **and**
   `n × k >= gpu_threshold` (default 1e6: about 10k documents in `sqrt(n)` clusters), so
-  retrieval-sized inputs stay on the CPU. On an RX 9060 XT, in a warm process, e-means training
-  on the GPU was 2 to 3.3× slower than the CPU fits of the same run at `n × k = 1e3`, 1.4 to 4.9×
-  faster at 1.1e4, 7 to 8× faster at 1e6 and 23 to 28× faster at 1.1e7 to 3.2e7 (the largest
-  measured). That run had imported torch first, which slows CPU fits: in a run that had not, the
-  CPU was also faster at 1.1e4 for d=384 (30.0 ms against 35.0 ms). The first GPU fit in a
-  process takes about 1.6 s (torch import, HIP start-up; 75 ms on the CPU): raise
+  retrieval-sized inputs stay on the CPU. On an RX 9060 XT, in a warm process, the GPU's speed-up
+  over the CPU fits of the same run was 0.31 to 0.51× at `n × k = 1e3` (the GPU slower), 1.44 to
+  4.92× at 1.1e4, 7.09 to 7.85× at 1e6 and 22.99 to 27.96× at 1.1e7 to 3.2e7 (the largest
+  measured). That run had imported torch first, which slowed its CPU fits of 500 to 5,000
+  documents: in the CPU-only run (started 2026-12-04 15:32 UTC), the CPU was also faster at 1.1e4
+  for d=384 (30.0 ms against the GPU's 35.0 ms). The first GPU fit in a process takes about 1.6 s
+  (torch import, HIP start-up; 75 ms on the CPU in the same run): raise
   `gpu_threshold` for one-off scripts on mid-sized batches, or pass `device="cpu"`. `device="cpu"` or `device="cuda"` forces a backend; `"cuda"` also
   means AMD GPUs under ROCm, as in torch. The active backend is logged once (logger
   `emeans_core`). If a GPU fit fails under `"auto"`, the CPU runs it instead with a warning.
@@ -215,8 +216,10 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
   (backend section of BENCHMARKS.md).
 - **Import faiss before torch** if your application loads torch (local Hugging Face embeddings,
   for instance) before the first fit: with torch imported first, CPU fits of 500 to 5,000
-  documents ran 1.1 to 2.9× slower in the BENCHMARKS.md backend table (torch and faiss each load
-  their own OpenMP runtime). `import faiss` before `import torch` avoided it.
+  documents ran 1.07 to 2.95× slower in the BENCHMARKS.md backend table (torch and faiss each
+  load their own OpenMP runtime); `import faiss` before `import torch` avoided it, in a check not
+  recorded in BENCHMARKS.md. emeans-core also imports torch itself, when it is installed, with
+  `device="cuda"` or with `device="auto"` once `n × k >= gpu_threshold`; `device="cpu"` does not.
 - **Determinism**: on the CPU, the same seed and input give bit-identical output (tested).
   On a GPU, emeans-rocm reports bit-identical repeats on an RX 9060 XT for the default Triton
   paths with revival on, but not on every path (PyTorch fallback, some dimensions). Pass

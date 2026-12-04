@@ -31,9 +31,10 @@ Planned as 0.1.2.
   moved to emeans-core; their results are unchanged.
 - README: the GPU install example names the RX 9060 series (gfx1200), not every RX 9000 card.
 - BENCHMARKS.md backend section: CPU fits from the CPU-only run and from the GPU run (whose
-  process had imported torch first, which slows them) are shown in separate columns, and each
-  speed-up uses one run only; the README's backend figures say which run they come from, and it
-  advises importing faiss before torch. Same records as before.
+  process had imported torch first, which slowed its CPU fits of 500 to 5,000 rows) are shown in
+  separate columns, each speed-up uses one run only, and the cold-start rows name their run. The
+  README's backend figures say which run they come from, and it advises importing faiss before
+  torch. Same records as before.
 - Package metadata and LICENSE name the author as Olivier Gaude (was the username `ogaude`).
 
 ## [0.1.1] - 2026-12-04
