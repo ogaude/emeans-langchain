@@ -238,8 +238,9 @@ it off.
 `atransform_documents` and `acompress_documents` call the embeddings' async methods
 (`aembed_documents`, `aembed_query`) and, for a `VectorStore` reference,
 `asimilarity_search_by_vector`; clustering and the duplicate check run in a worker thread
-(`asyncio.to_thread`). Only the per-chunk comparison with the `VectorStore` hits (`reference_k`
-vectors per chunk) runs on the event loop.
+(`asyncio.to_thread`). The embedding lists are converted to a float32 matrix and checked on the
+event loop, and with a `VectorStore` reference so is the per-chunk comparison with its hits
+(`reference_k` vectors per chunk).
 
 `import emeans_langchain` does not import faiss, torch or emeans-rocm; the backend loads on first
 use, once per process, under a lock.

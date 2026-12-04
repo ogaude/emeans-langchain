@@ -517,10 +517,11 @@ def run_init(args: argparse.Namespace, manifest: dict[str, Any]) -> None:
         "e-means plain (sampled seeds, 5 epochs)": ("sample", 5.0),
     }
     seeds = range(30)
-    for n, k in ((20, 4), (50, 4), (100, 4), (100, 10), (200, 10), (1000, 32)):
+    for n, k in ((20, 4), (48, 4), (100, 4), (100, 10), (200, 10), (1024, 32)):  # n divisible by k
         for spread in (0.03, 0.05):  # per-dimension noise: norm about 0.6 and 1.0 against unit centres
             per_config: dict[str, dict[str, list[float]]] = {c: {"inertia": [], "ari": []} for c in configs}
             for seed in seeds:
+                assert n % k == 0, (n, k)
                 x = blobs(k, n // k, dim=384, spread=spread, seed=1000 + seed)
                 x /= np.linalg.norm(x, axis=1, keepdims=True)
                 truth = np.repeat(np.arange(k), n // k)

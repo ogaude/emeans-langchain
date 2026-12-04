@@ -403,7 +403,8 @@ def init_quality(records: list[dict[str, Any]]) -> list[str]:
     out = [
         "## Small-input defaults: seeding and epochs",
         "",
-        'Why `init="auto"` uses k-means++ and `nepochs=None` 20 epochs when `n * k <= 1e7`. Noisy '
+        'Partition quality of the small-input defaults (`init="auto"`: k-means++, `nepochs=None`: 20 '
+        "epochs, used when `n * k <= 1e7`), measured here for `n * k` up to 3.3e4. Noisy "
         "clusters of equal size around random unit centres (d=384, per-dimension noise `spread`, "
         "normalised), `_backend.fit` on the CPU, FP32, spherical, 30 data and fit seeds per case. "
         "Inertia is the mean `1 - cosine` to the assigned centroid (lower is better; the change is the "
