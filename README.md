@@ -122,7 +122,7 @@ dedup = EMeansDedupTransformer(reference=ReferenceVectors(vectors=indexed_matrix
 
 How it works: e-means splits the batch into `round(sqrt(n))` clusters (blocking). Each chunk is
 compared, in FP32 cosine similarity, with the chunks already kept in its own cluster and in the
-`neighbor_clusters=1` nearest other clusters; at or above `threshold` it is dropped and the kept
+`neighbor_clusters=2` nearest other clusters; at or above `threshold` it is dropped and the kept
 chunk records it in `metadata["emeans_duplicates"]` (index, id, source, score). Every drop is a
 verified pair above the threshold; a duplicate whose partner falls in a cluster that is not
 searched is kept, never the other way round. Batches of at most `max_cluster_size` (4,096)
@@ -150,7 +150,20 @@ chunks are compared exactly, without clustering.
   with 99% recall. On 1M vectors it took 43 to 104 s on the CPU, of which e-means training was 27
   to 66 s, and 3.9 to 9 s with the GPU (e-means 0.7 to 1.8 s in fp32, 0.15 to 0.5 s in bf16/fp16,
   same recall). With a GPU, the duplicate check's similarity products run there too; the leader
-  rule itself and input normalisation stay on the CPU.
+  rule itself and input normalisation stay on the CPU. These timings use `neighbor_clusters=1`;
+  the default of 2 costs 0 to 10% more.
+- Recall against the exact comparison (every chunk against every earlier kept chunk), share of its
+  drops that blocking also makes:
+
+  | data | 0 neighbours | 1 neighbour | 2 neighbours (default) |
+  |---|---|---|---|
+  | real chunks, threshold 0.92 | 80% | 91% | 95% |
+  | real chunks, threshold 0.95 | 88% | 96% | 98% to 98.5% |
+  | 1M synthetic, d=384 | 89% | 96% | 98% |
+  | 1M synthetic, d=1024 | 96% | 99% | 99.4% |
+
+  Missed duplicates are kept, never wrongly dropped. On 1M rows with a GPU, the exact comparison
+  took 3.5 to 6 minutes against 4.9 to 9.8 s for 2 neighbours.
 
 ## Backends, precision and determinism
 

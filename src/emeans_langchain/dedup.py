@@ -117,8 +117,10 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
     """Blocking clusters; ``None`` uses ``round(sqrt(n))``, and no clustering at all when ``n <= max_cluster_size``."""
     max_cluster_size: int = 4096
     """Clusters larger than this are split again with e-means (up to 4 rounds)."""
-    neighbor_clusters: int = 1
-    """Extra nearest clusters searched for each chunk (0: own cluster only, fastest, lowest recall)."""
+    neighbor_clusters: int = 2
+    """Extra nearest clusters searched for each chunk (0: own cluster only, lowest recall). Measured
+    on 1M synthetic rows and on real chunks, 2 finds 95-99% of the exact comparison's drops against
+    91-99% for 1, for 0-10% more time."""
     reference: Any = None
     """Already-indexed content to check against: ``ReferenceVectors`` or a LangChain ``VectorStore``
     (queried with ``similarity_search_by_vector``; returned documents are re-embedded unless they carry

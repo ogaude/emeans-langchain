@@ -235,13 +235,19 @@ def dedup_tradeoff(records: list[dict[str, Any]]) -> list[str]:
             ]
             for nb in NEIGHBOURS:
                 record = _latest([r for r in rows if _neighbours(r) == nb], n=n, d=d, device="cuda", precision="fp32")
+                with_exact = _latest(
+                    [r for r in rows if _neighbours(r) == nb and "share_of_exact_drops" in r.get("quality", {})],
+                    n=n,
+                    d=d,
+                    device="cuda",
+                    precision="fp32",
+                )
                 q = (record or {}).get("quality", {})
+                found = with_exact["quality"]["share_of_exact_drops"] if with_exact else None
                 if record is None or record.get("status") != "ok":
                     cells.append(NOT_RUN)
-                elif "share_of_exact_drops" in q:
-                    cells.append(f"{_ms(record)}, {_pct(q['recall'])}, {_pct(q['share_of_exact_drops'])}")
                 else:
-                    cells.append(f"{_ms(record)}, {_pct(q['recall'])}, -")
+                    cells.append(f"{_ms(record)}, {_pct(q['recall'])}, {_pct(found) if found is not None else '-'}")
             out.append(f"| {n:,} | {d} | " + " | ".join(cells) + " |")
     return out
 
