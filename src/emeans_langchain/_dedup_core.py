@@ -100,8 +100,8 @@ def leader_dedup(
         threshold: Cosine similarity at or above which a row is a duplicate.
         ref_x: Optional unit-norm reference rows (already indexed), earlier than every row.
         ref_labels: Own cluster of each reference row.
-        block: Rows processed together. Peak extra memory is about ``block * tile`` floats, however
-            many pairs pass the threshold; a GPU uses blocks of at least 4096 rows.
+        block: Rows processed together. Peak extra memory is a few times ``block * tile`` floats,
+            however many pairs pass the threshold; a GPU uses blocks of at least 4096 rows.
         tile: Kept rows compared per matrix product.
         device: ``"gpu"`` computes the candidate similarities of the multi-probe check on the GPU
             (FP32, torch); the CPU is used otherwise, and if the GPU fails.
@@ -209,9 +209,12 @@ def _by_row(
     With ``device="gpu"`` the candidate products run on the GPU in FP32; rows with more than
     ``top`` candidates are still ranked on the CPU, so ties are broken the same way.
 
-    Dense clusters (a block of rows probing it where most candidate lists overflow ``top``, as with
-    piles of identical or near-identical vectors) leave the candidate pass: rows probing them are
-    compared with their kept rows only, in keep order, which keeps such piles linear in time.
+    Truncated lists with no kept candidate, and dense clusters (a block of rows probing it where
+    most candidate lists overflow ``top``, as with piles of near-identical vectors, which leave the
+    candidate pass), are resolved against the cluster's kept rows only: a ``_KeptSearch`` compares
+    the rows that may need it with the kept rows by matrix products, in batches, as the resolution
+    pass files kept rows in keep order. Piles of near-duplicates therefore cost about as much as
+    the same number of distinct rows.
     """
     n = x.shape[0]
     m = len(order)
@@ -241,9 +244,12 @@ def _by_row(
 
     index = _ClusterIndex(clusters, mem_rows, m_lo, m_hi, q_rows, q_col, q_lo, q_hi, pos)
     found: _Found | None = None
+    exact_lists = True  # False when the lists were ranked with reduced-precision GPU products
     if device == "gpu":
         try:
-            found = _candidate_pass(x, kept, index, cut, max(block, 4096), tile, top, _GpuSims(x))
+            gpu = _GpuSims(x)
+            found = _candidate_pass(x, kept, index, cut, max(block, 4096), tile, top, gpu)
+            exact_lists = not gpu.verify
         except Exception as error:  # out of memory, broken driver...: the CPU gives the same answer
             from emeans_langchain._backend import warn_once
 
@@ -267,22 +273,32 @@ def _by_row(
         group_lo[row[bounds[:-1]]] = bounds[:-1]
         group_hi[row[bounds[:-1]]] = bounds[1:]
         visit[row] = True
-    dense_probe = np.zeros(probes.shape, dtype=bool)
-    if dense:
-        dense_probe = np.isin(probes, np.fromiter(dense, dtype=np.int64))
-        visit[order[dense_probe[order].any(axis=1)]] = True
-    truncated: set[tuple[int, int]] = set()
-    if trunc:
-        truncated = set(
-            zip(
-                np.concatenate([t[0] for t in trunc]).tolist(),
-                np.concatenate([t[1] for t in trunc]).tolist(),
-                strict=True,
-            )
-        )
-    trunc_rows = {r for r, _ in truncated}
 
+    # Clusters searched against their kept rows, and the rows that may search each of them.
+    t_rows = np.concatenate([t[0] for t in trunc]) if trunc else np.empty(0, dtype=np.int64)
+    t_labs = np.concatenate([t[1] for t in trunc]) if trunc else np.empty(0, dtype=np.int64)
+    truncated = set(zip(t_rows.tolist(), t_labs.tolist(), strict=True))
     d = x.shape[1]
+    searchers: dict[int, _KeptSearch] = {}
+    for c in sorted(dense | set(t_labs.tolist())):
+        if c in dense:
+            ci = int(np.searchsorted(index.clusters, c))
+            queue = index.q_rows[index.q_lo[ci] : index.q_hi[ci]]  # in keep order
+        else:
+            queue = t_rows[t_labs == c]
+            queue = queue[np.argsort(pos[queue], kind="stable")]
+        searchers[c] = _KeptSearch(x, kept.setdefault(c, _Kept(d)), queue, pos, tile)
+    searcher_rows = np.zeros(n, dtype=bool)
+    if searchers:
+        searched = np.fromiter(searchers, dtype=np.int64)
+        searcher_rows[order[np.isin(probes[order], searched).any(axis=1)]] = True
+        visit[searcher_rows] = True
+        files = np.zeros(n, dtype=bool)  # rows filed in a searched cluster: stored there when kept
+        files[order[np.isin(own[order], searched)]] = True
+        visit[files] = True
+    else:
+        files = searcher_rows
+
     dropped = np.zeros(n, dtype=bool)
     for j in order[visit[order]].tolist():
         a, b = int(group_lo[j]), int(group_hi[j])
@@ -294,45 +310,76 @@ def _by_row(
             if alive.any():
                 hit = a + int(np.argmax(alive))
                 b_sim, b_code, b_col = float(sim[hit]), int(code[hit]), int(col[hit])
-        if j in trunc_rows:
-            lists = (truncated, col[a:b] if a >= 0 else np.zeros(0, dtype=np.int64), alive)
-            filed = (kept, mem_rows, mem_lab, pos, dropped)
-            b_sim, b_code, b_col = _recheck(x, j, probes[j], lists, (b_sim, b_code, b_col), filed)
-        if dense_probe[j].any():
-            b_sim, b_code, b_col = _search_dense(x, j, probes[j], dense_probe[j], kept, (b_sim, b_code, b_col))
+        if searcher_rows[j]:
+            cols = col[a:b] if a >= 0 else np.empty(0, dtype=np.int64)
+            seen: set[int] = set()
+            for c_col, c in enumerate(probes[j].tolist()):
+                if c in seen:
+                    continue
+                seen.add(c)
+                listed = c not in dense and ((j, c) not in truncated or (exact_lists and alive[cols == c_col].any()))
+                if listed:
+                    continue  # the list holds this cluster's best kept candidate
+                s, k_code = searchers[c].best(j)
+                # On a tie in the same column the search wins: it has the earliest filed row.
+                if s > b_sim or (s == b_sim and c_col <= b_col):
+                    b_sim, b_code, b_col = s, k_code, c_col
         if b_sim >= cut:
             dropped[j] = True
             absorber[j], score[j] = b_code, b_sim
-        elif dense_probe[j, 0]:  # kept in a dense cluster: later rows compare with it directly
-            kept.setdefault(int(own[j]), _Kept(d)).extend(x[j][None, :], np.array([j]))
+        elif files[j]:
+            searchers[int(own[j])].store.extend(x[j][None, :], np.array([j]))
 
 
-def _search_dense(
-    x: np.ndarray,
-    j: int,
-    row_probes: np.ndarray,
-    is_dense: np.ndarray,
-    kept: dict[int, _Kept],
-    best: tuple[float, int, int],
-) -> tuple[float, int, int]:
-    """Best kept row of the dense clusters row ``j`` probes (their stores hold the reference rows,
-    then the kept input rows in keep order, so they only hold rows earlier than ``j``)."""
-    b_sim, b_code, b_col = best
-    seen: set[int] = set()
-    for c_col, c in enumerate(row_probes.tolist()):
-        if c in seen or not is_dense[c_col]:
-            seen.add(c)
-            continue
-        seen.add(c)
-        store = kept.get(c)
-        if store is None or store.count == 0:
-            continue
-        sims = store.mat[: store.count] @ x[j]
-        k = int(sims.argmax())
-        s = float(sims[k])
-        if s > b_sim or (s == b_sim and c_col < b_col):
-            b_sim, b_code, b_col = s, int(store.codes[k]), c_col
-    return b_sim, b_code, b_col
+class _KeptSearch:
+    """Best kept row of one cluster for the rows that search it, visited in keep order.
+
+    The store holds the cluster's reference rows, then its kept input rows in keep order (the
+    resolution pass appends them), so it only holds rows that lead every later row. The next
+    ``batch`` searching rows are compared with the whole store in one tiled matrix product (a
+    snapshot); rows stored since the snapshot are compared one searching row at a time, until more
+    than ``refresh`` of them call for a new snapshot."""
+
+    __slots__ = (
+        "batch",
+        "best_code",
+        "best_sim",
+        "pos",
+        "queue",
+        "queue_pos",
+        "refresh",
+        "snap",
+        "store",
+        "tile",
+        "x",
+    )
+
+    def __init__(
+        self, x: np.ndarray, store: _Kept, queue: np.ndarray, pos: np.ndarray, tile: int, batch: int = 256
+    ) -> None:
+        self.x, self.store, self.queue, self.pos, self.tile = x, store, queue, pos, tile
+        self.queue_pos = pos[queue]
+        self.batch, self.refresh = batch, 4 * batch
+        self.snap = 0
+        self.best_sim: dict[int, float] = {}
+        self.best_code: dict[int, int] = {}
+
+    def best(self, j: int) -> tuple[float, int]:
+        store = self.store
+        if j not in self.best_sim or store.count - self.snap > self.refresh:
+            i = int(np.searchsorted(self.queue_pos, self.pos[j]))
+            rows = self.queue[i : i + self.batch]
+            sims, codes = store.best(self.x[rows], self.tile)
+            self.best_sim = dict(zip(rows.tolist(), sims.tolist(), strict=True))
+            self.best_code = dict(zip(rows.tolist(), codes.tolist(), strict=True))
+            self.snap = store.count
+        s, k_code = self.best_sim[j], self.best_code[j]
+        if store.count > self.snap:
+            sims = store.mat[self.snap : store.count] @ self.x[j]
+            k = int(np.argmax(sims))
+            if float(sims[k]) > s:  # later rows win only when strictly better
+                s, k_code = float(sims[k]), int(store.codes[self.snap + k])
+        return s, k_code
 
 
 _Found = tuple[list[tuple[np.ndarray, ...]], list[tuple[np.ndarray, np.ndarray]], set[int]]
@@ -446,13 +493,18 @@ class _GpuFiled:
         self.gpu = gpu
         self.members = members
         self.n_ref = store.count if store is not None else 0
-        self.refs = gpu.tensor(store.mat[: self.n_ref]) if store is not None and self.n_ref else None
+        self.ref_mat = store.mat[: self.n_ref] if store is not None else np.empty((0, 0), dtype=np.float32)
+        small = self.ref_mat.nbytes <= 2**26
+        self.refs = gpu.tensor(self.ref_mat) if small and self.n_ref else None  # else uploaded per tile
 
     def rows(self, t0: int, t1: int) -> Any:
         n_ref = self.n_ref
         pieces = []
         if t0 < n_ref:
-            pieces.append(self.refs[t0 : min(t1, n_ref)])  # type: ignore[index]
+            if self.refs is not None:
+                pieces.append(self.refs[t0 : min(t1, n_ref)])
+            else:
+                pieces.append(self.gpu.tensor(self.ref_mat[t0 : min(t1, n_ref)]))
         if t1 > n_ref:
             pieces.append(self.gpu.rows(self.members[max(t0 - n_ref, 0) : t1 - n_ref]))
         return pieces[0] if len(pieces) == 1 else self.gpu.torch.cat(pieces)
@@ -474,6 +526,9 @@ class _GpuSims:
         # the threshold: then similarities are recomputed on the CPU.
         matmul = getattr(getattr(torch.backends, "cuda", None), "matmul", None)
         self.verify = torch.get_float32_matmul_precision() != "highest" or bool(getattr(matmul, "allow_tf32", False))
+        # Then pairs are kept down to ``cut - margin`` on the GPU (TF32 errs by about 1e-3, bf16 by
+        # about 8e-3 on unit vectors), and ``_verify`` applies the exact cut.
+        self.margin = 2e-2 if self.verify else 0.0
 
     def tensor(self, a: np.ndarray) -> Any:
         return self.torch.from_numpy(np.ascontiguousarray(a)).to("cuda")
@@ -488,7 +543,7 @@ class _GpuSims:
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Candidates of one tile: (query, filed row, similarity) and the per-query counts."""
         sims = qx @ mat.T
-        ok = (sims >= float(cut)) & (mem_pos[None, :] < q_pos[:, None])
+        ok = (sims >= float(cut) - self.margin) & (mem_pos[None, :] < q_pos[:, None])
         count = ok.sum(dim=1)
         heavy = (count > top).nonzero(as_tuple=True)[0]
         rh = jh = None
@@ -509,14 +564,22 @@ class _GpuSims:
         return r, j, sv, count.cpu().numpy()
 
 
-def _truncate(sims: np.ndarray, ok: np.ndarray, top: int) -> np.ndarray:
-    """Keep, in each row of ``ok``, only its ``top`` most similar entries (earlier column on ties)."""
-    masked = np.where(ok, sims, -np.inf)
-    best = np.argsort(-masked, axis=1, kind="stable")[:, :top]
-    sub = np.zeros_like(ok)
-    np.put_along_axis(sub, best, True, axis=1)
-    out: np.ndarray = sub & ok
-    return out
+def _truncate(sims: np.ndarray, ok: np.ndarray, rows: np.ndarray, top: int, chunk: int = 128) -> None:
+    """In place: keep, in each listed row of ``ok`` (each with more than ``top`` entries), only its
+    ``top`` most similar entries, earlier column on ties. Linear time (a partition, not a sort);
+    rows go ``chunk`` at a time, so the ranking needs little memory."""
+    for r0 in range(0, len(rows), chunk):
+        rr = rows[r0 : r0 + chunk]
+        o = ok[rr]
+        neg = np.where(o, sims[rr], np.float32(-np.inf))
+        np.negative(neg, out=neg)  # smallest first; entries not in ``ok`` are +inf
+        kth = np.partition(neg, top - 1, axis=1)[:, top - 1 : top]  # the top-th smallest value
+        keep = neg < kth
+        tie = neg == kth
+        room = top - keep.sum(axis=1, keepdims=True)
+        keep |= tie & (np.cumsum(tie, axis=1) <= room)  # earliest columns among the tied entries
+        keep &= o
+        ok[rr] = keep
 
 
 def _filed_meta(store: _Kept | None, members: np.ndarray, pos: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -584,11 +647,12 @@ def _candidates(
                 if (count > top).any():
                     r, j, s = _best_per_row(r, j, s, top)
             else:  # dense tile: rank inside the tile so at most ``top`` pairs per query come out
-                ok = above & (mem_pos[None, t0:t1] < q_pos[:, None])
+                ok = above
+                ok &= mem_pos[None, t0:t1] < q_pos[:, None]
                 count = ok.sum(axis=1)
                 heavy = np.flatnonzero(count > top)
                 if len(heavy):
-                    ok[heavy] = _truncate(sims[heavy], ok[heavy], top)
+                    _truncate(sims, ok, heavy, top)
                 r, j = np.nonzero(ok)
                 s = sims[r, j]
         total += count
@@ -609,39 +673,6 @@ def _best_per_row(r: np.ndarray, j: np.ndarray, s: np.ndarray, top: int) -> tupl
     rank = np.arange(len(r)) - np.repeat(start, np.diff(np.r_[start, len(r)]))
     keep = rank < top
     return r[keep], j[keep], s[keep]
-
-
-def _recheck(
-    x: np.ndarray,
-    j: int,
-    row_probes: np.ndarray,
-    lists: tuple[set[tuple[int, int]], np.ndarray, np.ndarray],
-    best: tuple[float, int, int],
-    filed: tuple[dict[int, _Kept], np.ndarray, np.ndarray, np.ndarray, np.ndarray],
-) -> tuple[float, int, int]:
-    """Search again, against their kept rows, the truncated clusters where no listed candidate is kept."""
-    truncated, cols, alive = lists
-    kept, mem_rows, mem_lab, pos, dropped = filed
-    b_sim, b_code, b_col = best
-    seen: set[int] = set()
-    for c_col, c in enumerate(row_probes.tolist()):
-        if c in seen:
-            continue
-        seen.add(c)
-        if (j, c) not in truncated or alive[cols == c_col].any():
-            continue
-        lo, hi = np.searchsorted(mem_lab, [c, c + 1])
-        members = mem_rows[lo:hi]
-        members = members[(pos[members] < pos[j]) & ~dropped[members]]
-        mat, codes, _, _ = _filed(x, kept.get(c), members, pos)
-        if len(mat) == 0:
-            continue
-        sims = mat @ x[j]
-        k = int(sims.argmax())
-        s = float(sims[k])
-        if s > b_sim or (s == b_sim and c_col < b_col):
-            b_sim, b_code, b_col = s, int(codes[k]), c_col
-    return b_sim, b_code, b_col
 
 
 def _by_row_loop(

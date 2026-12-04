@@ -303,8 +303,8 @@ def test_dense_blob_takes_the_kept_rows_route(device: str, monkeypatch: pytest.M
     ref_x = (ref_x / np.linalg.norm(ref_x, axis=1, keepdims=True)).astype(np.float32)
     order = rng.permutation(len(x))
     calls = []
-    original = core._search_dense
-    monkeypatch.setattr(core, "_search_dense", lambda *a: calls.append(1) or original(*a))
+    original = core._KeptSearch.best
+    monkeypatch.setattr(core._KeptSearch, "best", lambda *a: calls.append(1) or original(*a))
     want = _run(core._by_row_loop, x, order, probes, 0.9, ref_x, ref_labels)
     got = _run(core._by_row, x, order, probes, 0.9, ref_x, ref_labels, block=256, device=device)
     assert calls, "the dense cluster was not routed to the kept-rows search"
@@ -343,3 +343,46 @@ def test_gpu_reduced_precision_products_are_verified_on_cpu() -> None:
         _assert_same(x, None, got, _run(core._by_row_loop, x, order, probes, 0.92), ties=False)
     finally:
         torch.set_float32_matmul_precision(previous)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("rounding", ["nearest", "truncate"])
+def test_gpu_tf32_products_lose_no_drop(rounding: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Emulated TF32 inputs (10 mantissa bits) on pairs straddling the threshold: the GPU keeps pairs
+    down to ``cut - margin`` and the CPU applies the exact cut, so results equal the FP32 loop."""
+    import torch
+
+    bias = 0x1000 if rounding == "nearest" else 0
+
+    def tf32(t: torch.Tensor) -> torch.Tensor:
+        return ((t.contiguous().view(torch.int32) + bias) & ~0x1FFF).view(torch.float32)
+
+    tile = core._GpuSims.tile
+    init = core._GpuSims.__init__
+
+    def reduced_tile(self: core._GpuSims, qx: Any, q_pos: Any, mat: Any, *rest: Any) -> Any:
+        return tile(self, tf32(qx), q_pos, tf32(mat), *rest)
+
+    def verifying_init(self: core._GpuSims, x: np.ndarray) -> None:
+        init(self, x)
+        self.verify, self.margin = True, 2e-2
+
+    monkeypatch.setattr(core._GpuSims, "tile", reduced_tile)
+    monkeypatch.setattr(core._GpuSims, "__init__", verifying_init)
+    rng = np.random.default_rng(0)
+    d, threshold = 256, 0.9
+    base = rng.standard_normal((200, d))
+    base /= np.linalg.norm(base, axis=1, keepdims=True)
+    rows = [base]
+    for s in rng.uniform(threshold - 2e-3, threshold + 2e-3, 800):
+        a = base[rng.integers(200)]
+        r = rng.standard_normal(d)
+        r -= (r @ a) * a
+        rows.append((s * a + np.sqrt(1 - s * s) * r / np.linalg.norm(r))[None])
+    x = np.concatenate(rows)
+    x = (x / np.linalg.norm(x, axis=1, keepdims=True)).astype(np.float32)
+    order, probes = np.arange(len(x)), np.zeros((len(x), 1), dtype=np.int64)
+    want = _run(core._by_row_loop, x, order, probes, threshold)
+    got = _run(core._by_row, x, order, probes, threshold, device="gpu")
+    assert (want[0] != core.KEPT).sum() > 300
+    assert np.array_equal(got[0], want[0])
