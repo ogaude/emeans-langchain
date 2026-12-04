@@ -146,9 +146,9 @@ chunks are compared exactly, without clustering.
   (`num_clusters=1, max_cluster_size=10**9`) took 0.6 s against 1.5 s for blocking on the CPU,
   and recalled more (66% against 62%). With e-means on an RX 9060 XT, blocking took 0.35 to
   0.40 s (e-means about 45 ms against 1.2 s on the CPU) with about the same recall. On 100k
-  synthetic vectors, blocking took 2.5 to 5.8 s on a 10-core CPU and 0.46 to 0.84 s with the GPU,
-  with 99% recall. On 1M vectors it took 43 to 104 s on the CPU, of which e-means training was 27
-  to 66 s, and 3.9 to 9 s with the GPU (e-means 0.7 to 1.8 s in fp32, 0.15 to 0.5 s in bf16/fp16,
+  synthetic vectors, blocking took 2.4 to 5.7 s on a 10-core CPU and 0.46 to 0.84 s with the GPU,
+  with 99% recall. On 1M vectors it took 41 to 100 s on the CPU, of which e-means training was 27
+  to 67 s, and 3.9 to 9 s with the GPU (e-means 0.7 to 1.8 s in fp32, 0.15 to 0.5 s in bf16/fp16,
   same recall). With a GPU, the duplicate check's similarity products run there too; the leader
   rule itself and input normalisation stay on the CPU. These timings use `neighbor_clusters=1`;
   the default of 2 costs 0 to 12% more.

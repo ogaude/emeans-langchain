@@ -26,7 +26,7 @@ All notable changes to this project are documented here. The format follows
   on an RX 9060 XT; retrieval-sized inputs stay on the CPU.
 - The duplicate check with `neighbor_clusters >= 1` compares candidates with matrix products and
   resolves the leader rule only over rows that have candidates (same result as the row-by-row
-  rule; 1M rows: 104 s instead of 244 s on a 10-core CPU). When e-means runs on the GPU, the
+  rule; 1M rows: 100 s instead of 244 s on a 10-core CPU). When e-means runs on the GPU, the
   candidate similarities are computed there too (1M rows: 9 s instead of 112 s).
 - `neighbor_clusters` defaults to 2 (was 1): it finds about half of the exact comparison's drops
   that 1 misses, for 0 to 12% more time (measured on 1M synthetic rows and on real chunks).
