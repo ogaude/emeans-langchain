@@ -29,7 +29,7 @@ All notable changes to this project are documented here. The format follows
   rule; 1M rows: 104 s instead of 244 s on a 10-core CPU). When e-means runs on the GPU, the
   candidate similarities are computed there too (1M rows: 9 s instead of 112 s).
 - `neighbor_clusters` defaults to 2 (was 1): it finds about half of the exact comparison's drops
-  that 1 misses, for 0 to 10% more time (measured on 1M synthetic rows and on real chunks).
+  that 1 misses, for 0 to 12% more time (measured on 1M synthetic rows and on real chunks).
 - Benchmark scripts (`benchmarks/`) with JSONL results and a generated `BENCHMARKS.md`.
 
 [Unreleased]: https://github.com/ogaude/emeans-langchain/compare/v0.1.0...HEAD

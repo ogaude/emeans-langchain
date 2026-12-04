@@ -120,7 +120,7 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
     neighbor_clusters: int = 2
     """Extra nearest clusters searched for each chunk (0: own cluster only, lowest recall). Measured
     on 1M synthetic rows and on real chunks, 2 finds 95-99% of the exact comparison's drops against
-    91-99% for 1, for 0-10% more time."""
+    91-99% for 1, for 0-12% more time."""
     reference: Any = None
     """Already-indexed content to check against: ``ReferenceVectors`` or a LangChain ``VectorStore``
     (queried with ``similarity_search_by_vector``; returned documents are re-embedded unless they carry
