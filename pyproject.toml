@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "emeans-langchain"
-version = "0.1.1"
+version = "0.1.2"
 description = "LangChain document transformers and a diversity compressor built on e-means k-means (CPU, optional ROCm/CUDA GPU)"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.11"
-authors = [{ name = "ogaude" }]
+authors = [{ name = "Olivier Gaude", email = "ogaude.code@proton.me" }]
 keywords = [
     "langchain",
     "langchain-integration",
@@ -34,11 +34,11 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Typing :: Typed",
 ]
-# faiss-cpu ships e-means' CPU engine (faiss.contrib.e_means.NumpyEmeans); 1.16.0 imports numpy._core (numpy 2).
+# The clustering backend and the duplicate check come from emeans-core (numpy, faiss-cpu).
 dependencies = [
     "langchain-core>=1.0.0,<2.0.0",
+    "emeans-core>=0.1,<0.2",
     "numpy>=2.0",
-    "faiss-cpu>=1.16.0",
 ]
 
 [project.optional-dependencies]

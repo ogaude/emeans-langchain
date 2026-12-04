@@ -11,13 +11,12 @@ from collections.abc import Sequence
 from typing import Any, Literal
 
 import numpy as np
+from emeans_core import DEFAULT_GPU_THRESHOLD, EmbeddingCache, fit, prepare
 from langchain_core.documents import BaseDocumentTransformer, Document
 from langchain_core.embeddings import Embeddings
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from emeans_langchain import _backend
-from emeans_langchain._vectors import aget_vectors, get_vectors, prepare, with_metadata
-from emeans_langchain.cache import EmbeddingCache
+from emeans_langchain._vectors import aget_vectors, get_vectors, with_metadata
 
 CLUSTER_KEY = "emeans_cluster_id"
 
@@ -107,7 +106,7 @@ class EMeansClusteringFilter(BaseDocumentTransformer, BaseModel):
     (k-means++ when ``n * k <= 1e7``)."""
     deterministic: bool = False
     """On a GPU, request PyTorch deterministic algorithms while training. No effect on CPU."""
-    gpu_threshold: float = _backend.DEFAULT_GPU_THRESHOLD
+    gpu_threshold: float = DEFAULT_GPU_THRESHOLD
     """With ``device="auto"``, use a GPU only when ``n * num_clusters`` reaches this value."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -132,7 +131,7 @@ class EMeansClusteringFilter(BaseDocumentTransformer, BaseModel):
             msg = f"n_samples={n} should be >= n_clusters={self.num_clusters}."
             raise ValueError(msg)
         x = prepare(x, self.normalize)
-        result = _backend.fit(
+        result = fit(
             x,
             self.num_clusters,
             spherical=self.normalize,

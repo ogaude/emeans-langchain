@@ -4,10 +4,12 @@ name: Release
 # publisher for this workflow on TestPyPI (environment "testpypi") and PyPI (environment "pypi"),
 # and protect the "pypi" environment with required reviewers so that every PyPI upload waits
 # for a manual approval.
+#
+# The workflow only runs when started by hand (Actions > Release > Run workflow): pushing a tag
+# publishes nothing. Started on a branch, it uploads to TestPyPI only; started on a version tag,
+# it also uploads to PyPI after the approval.
 
 on:
-  push:
-    tags: ["v*.*.*"]
   workflow_dispatch:
 
 permissions:
@@ -52,8 +54,8 @@ jobs:
           repository-url: https://test.pypi.org/legacy/
 
   pypi:
-    # Only for a version tag, after TestPyPI succeeded, and after a reviewer approves the
-    # "pypi" environment.
+    # Only when started on a version tag, after TestPyPI succeeded, and after a reviewer
+    # approves the "pypi" environment.
     needs: testpypi
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest

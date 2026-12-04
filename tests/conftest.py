@@ -3,12 +3,11 @@ from __future__ import annotations
 import hashlib
 import threading
 
+import emeans_core
 import numpy as np
 import pytest
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
-
-from emeans_langchain import _backend
 
 
 class KeyedEmbeddings(Embeddings):
@@ -66,12 +65,12 @@ def make_docs(x: np.ndarray, prefix: str = "doc") -> tuple[list[Document], Keyed
 
 @pytest.fixture(autouse=True)
 def _fresh_backend() -> None:
-    _backend.reset_backend_cache()
+    emeans_core.reset_backend_cache()
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Tests marked ``gpu`` skip themselves when no GPU is visible to torch (or torch is missing)."""
-    if not any("gpu" in item.keywords for item in items) or _backend.gpu_available():
+    if not any("gpu" in item.keywords for item in items) or emeans_core.backend_info()["gpu_available"]:
         return
     skip = pytest.mark.skip(reason="no GPU visible to torch")
     for item in items:
