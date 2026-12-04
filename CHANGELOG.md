@@ -12,16 +12,28 @@ Planned as 0.1.2.
 
 - Internal: the clustering backend and the duplicate check moved to
   [emeans-core](https://github.com/ogaude/emeans-core), now a dependency (`emeans-core>=0.1,<0.2`);
-  no behaviour change. The public API, parameters and defaults are the same, and the results
-  (kept documents, absorbers, scores, cluster ids, metadata) are bit-identical to 0.1.1 on the CPU.
-  `faiss-cpu` comes through emeans-core instead of directly.
-- Backend log messages now come from the `emeans_core` logger (was `emeans_langchain`) and start
-  with "emeans-core backend". The `device="cuda"` error without a GPU now says to install a CUDA
+  results unchanged. The public API, parameters and defaults are the same, and the results (kept
+  documents, absorbers, scores, cluster ids, metadata) are bit-identical to 0.1.1 on the CPU.
+  `faiss-cpu` comes through emeans-core instead of directly, which also bounds it to `<2` and
+  numpy to `<3`.
+- `DedupReport`, `DuplicateDrop`, `ReferenceVectors` and `EmbeddingCache` are now emeans-core's
+  classes, re-exported under the same names (their module, repr and pickles name `emeans_core`).
+  `emeans_langchain.env` keeps `collect_env`, `main` and `sanitize`; its module constants
+  (`ENV_ALLOWLIST`, `PACKAGES`) moved to `emeans_core.env`.
+- With `keep="longest"`, a `lengths` whose count differs from the rows now raises a `ValueError`
+  that says so (0.1.1 raised numpy's "all keys need to be the same shape").
+- All log messages, emeans-langchain's own warnings included, now come from the `emeans_core`
+  logger (was `emeans_langchain`); the active-backend message starts with "emeans-core backend". The `device="cuda"` error without a GPU now says to install a CUDA
   or ROCm build of torch, and the dedup transformer's k-clamp warning starts with "dedup:".
 - `python -m emeans_langchain.env` also records emeans-core's version and source commit
   (`emeans_core_git_sha`).
 - Benchmarks: the engine-level workloads (dedup on synthetic vectors, backend, seeding defaults)
-  moved to emeans-core; their results and `BENCHMARKS.md` are unchanged.
+  moved to emeans-core; their results are unchanged.
+- README: the GPU install example names the RX 9060 series (gfx1200), not every RX 9000 card.
+- BENCHMARKS.md backend section: CPU fits from the CPU-only run and from the GPU run (whose
+  process had imported torch first, which slows them) are shown in separate columns, and each
+  speed-up uses one run only; the README's backend figures say which run they come from, and it
+  advises importing faiss before torch. Same records as before.
 - Package metadata and LICENSE name the author as Olivier Gaude (was the username `ogaude`).
 
 ## [0.1.1] - 2026-12-04

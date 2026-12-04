@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -355,10 +356,45 @@ def clustering_filter(records: list[dict[str, Any]]) -> list[str]:
     return out
 
 
+def _run_key(record: dict[str, Any]) -> str:
+    return str(record.get("manifest", {}).get("run_started_utc") or "")
+
+
+def _torch_first_note(mid: list[float], large: list[float]) -> list[str]:
+    text = (
+        "Two CPU columns, from two kinds of run on the same machine. *CPU-only run*: a process that did "
+        "not import torch. *GPU run*: the CPU fits of the run that also timed the GPU, in a process that had "
+        "imported torch (for the platform manifest) before faiss. Torch and faiss each load their own "
+        "OpenMP runtime."
+    )
+    if mid and large:
+        spread = max(max(large), 1 / min(large)) - 1
+        text += (
+            f" In this table, CPU fits of 500 to 5,000 rows were {min(mid):.1f} to {max(mid):.1f}x slower "
+            f"in the GPU run, and from 10,000 rows on the two were within {math.ceil(100 * spread)}% either way."
+        )
+    text += (
+        " A separate check (not recorded here) reproduced the slowdown with `import torch` alone, "
+        "and none with faiss imported before torch: an application that imports torch before its first fit is in the "
+        "GPU run's situation. Each speed-up divides times from one run only."
+    )
+    return [text]
+
+
 def backend(records: list[dict[str, Any]]) -> list[str]:
-    fits = [r for r in records if r.get("workload") == "backend-fit"]
-    cold = [r for r in records if r.get("workload") == "backend-cold"]
-    threads = [r for r in records if r.get("workload") == "backend-threads"]
+    backend_records = [r for r in records if str(r.get("workload", "")).startswith("backend-")]
+    gpu_runs = {
+        _run_key(r) for r in backend_records if r.get("workload") == "backend-fit" and r["params"]["device"] == "cuda"
+    }
+    # CPU timings from a GPU run were taken in a process that had imported torch before faiss,
+    # which slows faiss' CPU fits; they are shown apart from CPU-only runs, never mixed in a ratio.
+    in_gpu_run = [r for r in backend_records if _run_key(r) in gpu_runs]
+    cpu_only = [r for r in backend_records if _run_key(r) not in gpu_runs]
+    fits_cpu = [r for r in cpu_only if r.get("workload") == "backend-fit"]
+    fits_gpu = [r for r in in_gpu_run if r.get("workload") == "backend-fit"]
+    cold = [r for r in backend_records if r.get("workload") == "backend-cold"]
+    threads_cpu = [r for r in cpu_only if r.get("workload") == "backend-threads"]
+    threads_gpu = [r for r in in_gpu_run if r.get("workload") == "backend-threads"]
     out = [
         "## Backend: CPU against GPU, first call, threads",
         "",
@@ -368,16 +404,30 @@ def backend(records: list[dict[str, Any]]) -> list[str]:
         "e-means' sampled seeds and 5 epochs: hence the faster fits at 50,000 rows than at 20,000.",
         "",
     ]
-    out += (_platforms(fits) or ["- no results yet"]) + [""]
-    out += ["| d | n | k | n*k | cpu | cuda | GPU speed-up |", "|---|---|---|---|---|---|---|"]
-    shapes = sorted({(r["params"]["d"], r["params"]["n"], r["params"]["k"]) for r in fits})
+    note_at = len(out)
+    out += (_platforms(fits_cpu + fits_gpu) or ["- no results yet"]) + [""]
+    out += [
+        "| d | n | k | n*k | cpu, CPU-only run | cpu, GPU run | cuda, GPU run | GPU speed-up within the GPU run |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    shapes = sorted({(r["params"]["d"], r["params"]["n"], r["params"]["k"]) for r in fits_cpu + fits_gpu})
+    small: list[float] = []
+    mid: list[float] = []
+    large: list[float] = []
     for d, n, k in shapes:
-        cpu = _latest(fits, d=d, n=n, device="cpu")
-        gpu = _latest(fits, d=d, n=n, device="cuda")
+        alone = _latest(fits_cpu, d=d, n=n, device="cpu")
+        gpu = _latest(fits_gpu, d=d, n=n, device="cuda")
+        cpu = None
+        if gpu is not None:  # the CPU fit of the same run as the GPU fit shown
+            cpu = _latest([r for r in fits_gpu if _run_key(r) == _run_key(gpu)], d=d, n=n, device="cpu")
         ratio = NOT_RUN
         if cpu and gpu and cpu.get("status") == gpu.get("status") == "ok":
             ratio = f"{cpu['timing']['end_to_end_ms']['median'] / gpu['timing']['end_to_end_ms']['median']:.2f}x"
-        out.append(f"| {d} | {n:,} | {k} | {n * k:.1e} | {_ms(cpu)} | {_ms(gpu)} | {ratio} |")
+        out.append(f"| {d} | {n:,} | {k} | {n * k:.1e} | {_ms(alone)} | {_ms(cpu)} | {_ms(gpu)} | {ratio} |")
+        if alone and cpu and alone.get("status") == cpu.get("status") == "ok":
+            slowdown = cpu["timing"]["end_to_end_ms"]["median"] / alone["timing"]["end_to_end_ms"]["median"]
+            (mid if 500 <= n <= 5000 else large if n >= 10000 else small).append(slowdown)
+    out[note_at:note_at] = [*_torch_first_note(mid, large), ""]
     out += ["", "First fit in a fresh process (imports, backend and GPU start-up; median of 5 processes):", ""]
     out += ["| device | n | k | first fit | second fit |", "|---|---|---|---|---|"]
     latest_cold = {r["params"]["device"]: r for r in cold if r.get("status") == "ok"}
@@ -388,13 +438,20 @@ def backend(records: list[dict[str, Any]]) -> list[str]:
             f"{q['second_fit_ms_median']:.1f} ms |"
         )
     out += ["", "CPU fits, d=384: single-threaded (the default when `n * k * d <= 2e8`) against OpenMP:", ""]
-    out += ["| n | k | n*k*d | single-thread | OpenMP |", "|---|---|---|---|---|"]
-    for n in sorted({r["params"]["n"] for r in threads}):
-        one = _latest(threads, n=n, threads="single-thread (default)")
-        omp = _latest(threads, n=n, threads="openmp")
-        k = (one or omp or {}).get("params", {}).get("k", "?")
+    out += [
+        "| n | k | n*k*d | single-thread, CPU-only run | OpenMP, CPU-only run "
+        "| single-thread, GPU run | OpenMP, GPU run |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for n in sorted({r["params"]["n"] for r in threads_cpu + threads_gpu}):
+        cells, k = [], None
+        for group in (threads_cpu, threads_gpu):
+            for mode in ("single-thread (default)", "openmp"):
+                record = _latest(group, n=n, threads=mode)
+                k = k or (record or {}).get("params", {}).get("k")
+                cells.append(_ms(record))
         work = f"{n * k * 384:.1e}" if isinstance(k, int) else "?"
-        out.append(f"| {n:,} | {k} | {work} | {_ms(one)} | {_ms(omp)} |")
+        out.append(f"| {n:,} | {k or '?'} | {work} | " + " | ".join(cells) + " |")
     return out
 
 

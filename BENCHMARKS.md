@@ -161,29 +161,31 @@ Same inputs (noisy clusters: unit centres plus Gaussian noise of norm about 0.8,
 
 e-means fit alone (`_backend.fit`, fp32, spherical, `k = round(sqrt(n))`, default `init` and `nepochs`), warm process. This is what the `device="auto"` threshold (`n * k >= 1e6`) is chosen from. Up to `n * k = 1e7` the defaults seed with k-means++ and run 20 epochs, above it e-means' sampled seeds and 5 epochs: hence the faster fits at 50,000 rows than at 20,000.
 
-- **dev-gpu**: Intel(R) Core(TM) Ultra 5 225 (10 cores / 10 threads, 30.6 GiB RAM, governor powersave); GPU: AMD Radeon RX 9060 XT (15.92 GiB, gfx1200, torch HIP 7.16.26385, system ROCm 10.2.0); CachyOS, kernel 7.3.6-3-cachyos, bare-metal-or-vm; Python 3.12.13; emeans-langchain 0.1.0, emeans-rocm 0.2.11, faiss-cpu 1.16.0, langchain-core 1.9.0, numpy 2.5.5, torch 2.14.0+rocm10.1.0; BLAS scipy-openblas; git 6aa2086fe4
-- **dev-cpu**: Intel(R) Core(TM) Ultra 5 225 (10 cores / 10 threads, 30.6 GiB RAM, governor powersave); GPU: none used; CachyOS, kernel 7.3.6-3-cachyos, bare-metal-or-vm; Python 3.12.13; emeans-langchain 0.1.0, emeans-rocm 0.2.11, faiss-cpu 1.16.0, langchain-core 1.9.0, numpy 2.5.5, torch 2.14.0+rocm10.1.0; BLAS scipy-openblas; git 6aa2086fe4
+Two CPU columns, from two kinds of run on the same machine. *CPU-only run*: a process that did not import torch. *GPU run*: the CPU fits of the run that also timed the GPU, in a process that had imported torch (for the platform manifest) before faiss. Torch and faiss each load their own OpenMP runtime. In this table, CPU fits of 500 to 5,000 rows were 1.1 to 2.9x slower in the GPU run, and from 10,000 rows on the two were within 21% either way. A separate check (not recorded here) reproduced the slowdown with `import torch` alone, and none with faiss imported before torch: an application that imports torch before its first fit is in the GPU run's situation. Each speed-up divides times from one run only.
 
-| d | n | k | n*k | cpu | cuda | GPU speed-up |
-|---|---|---|---|---|---|---|
-| 384 | 100 | 10 | 1.0e+03 | 9.9 ms | 32.3 ms | 0.31x |
-| 384 | 500 | 22 | 1.1e+04 | 50.3 ms | 35.0 ms | 1.44x |
-| 384 | 1,000 | 32 | 3.2e+04 | 119.2 ms | 41.7 ms | 2.86x |
-| 384 | 2,000 | 45 | 9.0e+04 | 278.5 ms | 44.5 ms | 6.26x |
-| 384 | 5,000 | 71 | 3.6e+05 | 430.8 ms | 84.4 ms | 5.10x |
-| 384 | 10,000 | 100 | 1.0e+06 | 762.4 ms | 107.6 ms | 7.09x |
-| 384 | 20,000 | 141 | 2.8e+06 | 1.52 s | 208.4 ms | 7.30x |
-| 384 | 50,000 | 224 | 1.1e+07 | 911.1 ms | 38.4 ms | 23.75x |
-| 384 | 100,000 | 316 | 3.2e+07 | 1.45 s | 63.3 ms | 22.99x |
-| 1024 | 100 | 10 | 1.0e+03 | 17.0 ms | 33.4 ms | 0.51x |
-| 1024 | 500 | 22 | 1.1e+04 | 213.1 ms | 43.3 ms | 4.92x |
-| 1024 | 1,000 | 32 | 3.2e+04 | 302.2 ms | 41.6 ms | 7.27x |
-| 1024 | 2,000 | 45 | 9.0e+04 | 443.2 ms | 49.2 ms | 9.00x |
-| 1024 | 5,000 | 71 | 3.6e+05 | 993.2 ms | 90.8 ms | 10.94x |
-| 1024 | 10,000 | 100 | 1.0e+06 | 1.78 s | 226.6 ms | 7.85x |
-| 1024 | 20,000 | 141 | 2.8e+06 | 3.54 s | 519.6 ms | 6.81x |
-| 1024 | 50,000 | 224 | 1.1e+07 | 1.90 s | 72.8 ms | 26.04x |
-| 1024 | 100,000 | 316 | 3.2e+07 | 4.20 s | 150.1 ms | 27.96x |
+- **dev-cpu**: Intel(R) Core(TM) Ultra 5 225 (10 cores / 10 threads, 30.6 GiB RAM, governor powersave); GPU: none used; CachyOS, kernel 7.3.6-3-cachyos, bare-metal-or-vm; Python 3.12.13; emeans-langchain 0.1.0, emeans-rocm 0.2.11, faiss-cpu 1.16.0, langchain-core 1.9.0, numpy 2.5.5, torch 2.14.0+rocm10.1.0; BLAS scipy-openblas; git 6aa2086fe4
+- **dev-gpu**: Intel(R) Core(TM) Ultra 5 225 (10 cores / 10 threads, 30.6 GiB RAM, governor powersave); GPU: AMD Radeon RX 9060 XT (15.92 GiB, gfx1200, torch HIP 7.16.26385, system ROCm 10.2.0); CachyOS, kernel 7.3.6-3-cachyos, bare-metal-or-vm; Python 3.12.13; emeans-langchain 0.1.0, emeans-rocm 0.2.11, faiss-cpu 1.16.0, langchain-core 1.9.0, numpy 2.5.5, torch 2.14.0+rocm10.1.0; BLAS scipy-openblas; git 6aa2086fe4
+
+| d | n | k | n*k | cpu, CPU-only run | cpu, GPU run | cuda, GPU run | GPU speed-up within the GPU run |
+|---|---|---|---|---|---|---|---|
+| 384 | 100 | 10 | 1.0e+03 | 9.3 ms | 9.9 ms | 32.3 ms | 0.31x |
+| 384 | 500 | 22 | 1.1e+04 | 30.0 ms | 50.3 ms | 35.0 ms | 1.44x |
+| 384 | 1,000 | 32 | 3.2e+04 | 58.2 ms | 119.2 ms | 41.7 ms | 2.86x |
+| 384 | 2,000 | 45 | 9.0e+04 | 121.9 ms | 278.5 ms | 44.5 ms | 6.26x |
+| 384 | 5,000 | 71 | 3.6e+05 | 336.2 ms | 430.8 ms | 84.4 ms | 5.10x |
+| 384 | 10,000 | 100 | 1.0e+06 | 801.4 ms | 762.4 ms | 107.6 ms | 7.09x |
+| 384 | 20,000 | 141 | 2.8e+06 | 1.33 s | 1.52 s | 208.4 ms | 7.30x |
+| 384 | 50,000 | 224 | 1.1e+07 | 815.8 ms | 911.1 ms | 38.4 ms | 23.75x |
+| 384 | 100,000 | 316 | 3.2e+07 | 1.75 s | 1.45 s | 63.3 ms | 22.99x |
+| 1024 | 100 | 10 | 1.0e+03 | 16.7 ms | 17.0 ms | 33.4 ms | 0.51x |
+| 1024 | 500 | 22 | 1.1e+04 | 72.3 ms | 213.1 ms | 43.3 ms | 4.92x |
+| 1024 | 1,000 | 32 | 3.2e+04 | 144.3 ms | 302.2 ms | 41.6 ms | 7.27x |
+| 1024 | 2,000 | 45 | 9.0e+04 | 302.2 ms | 443.2 ms | 49.2 ms | 9.00x |
+| 1024 | 5,000 | 71 | 3.6e+05 | 920.0 ms | 993.2 ms | 90.8 ms | 10.94x |
+| 1024 | 10,000 | 100 | 1.0e+06 | 1.61 s | 1.78 s | 226.6 ms | 7.85x |
+| 1024 | 20,000 | 141 | 2.8e+06 | 3.40 s | 3.54 s | 519.6 ms | 6.81x |
+| 1024 | 50,000 | 224 | 1.1e+07 | 2.03 s | 1.90 s | 72.8 ms | 26.04x |
+| 1024 | 100,000 | 316 | 3.2e+07 | 4.39 s | 4.20 s | 150.1 ms | 27.96x |
 
 First fit in a fresh process (imports, backend and GPU start-up; median of 5 processes):
 
@@ -194,17 +196,17 @@ First fit in a fresh process (imports, backend and GPU start-up; median of 5 pro
 
 CPU fits, d=384: single-threaded (the default when `n * k * d <= 2e8`) against OpenMP:
 
-| n | k | n*k*d | single-thread | OpenMP |
-|---|---|---|---|---|
-| 20 | 4 | 3.1e+04 | 5.0 ms | 6.8 ms |
-| 50 | 7 | 1.3e+05 | 7.2 ms | 75.3 ms |
-| 100 | 10 | 3.8e+05 | 9.5 ms | 28.9 ms |
-| 200 | 14 | 1.1e+06 | 13.8 ms | 29.3 ms |
-| 1,000 | 32 | 1.2e+07 | 108.3 ms | 224.2 ms |
-| 2,000 | 45 | 3.5e+07 | 289.8 ms | 271.7 ms |
-| 5,000 | 71 | 1.4e+08 | 459.6 ms | 415.4 ms |
-| 10,000 | 100 | 3.8e+08 | 760.2 ms | 819.9 ms |
-| 20,000 | 141 | 1.1e+09 | 1.61 s | 1.58 s |
+| n | k | n*k*d | single-thread, CPU-only run | OpenMP, CPU-only run | single-thread, GPU run | OpenMP, GPU run |
+|---|---|---|---|---|---|---|
+| 20 | 4 | 3.1e+04 | 4.8 ms | 6.5 ms | 5.0 ms | 6.8 ms |
+| 50 | 7 | 1.3e+05 | 7.5 ms | 81.7 ms | 7.2 ms | 75.3 ms |
+| 100 | 10 | 3.8e+05 | 9.2 ms | 79.6 ms | 9.5 ms | 28.9 ms |
+| 200 | 14 | 1.1e+06 | 13.8 ms | 27.5 ms | 13.8 ms | 29.3 ms |
+| 1,000 | 32 | 1.2e+07 | 81.0 ms | 145.8 ms | 108.3 ms | 224.2 ms |
+| 2,000 | 45 | 3.5e+07 | 122.4 ms | 221.9 ms | 289.8 ms | 271.7 ms |
+| 5,000 | 71 | 1.4e+08 | 332.1 ms | 380.5 ms | 459.6 ms | 415.4 ms |
+| 10,000 | 100 | 3.8e+08 | 784.2 ms | 795.8 ms | 760.2 ms | 819.9 ms |
+| 20,000 | 141 | 1.1e+09 | 1.32 s | 1.33 s | 1.61 s | 1.58 s |
 
 ## Small-input defaults: seeding and epochs
 

@@ -11,7 +11,7 @@ for large ingestion batches.
 | `EMeansDiversityCompressor` | `BaseDocumentCompressor` | Diversity reranker for `ContextualCompressionRetriever`: best documents from different clusters |
 | `EMeansDedupTransformer` | `BaseDocumentTransformer` | Ingest-time near-duplicate chunk removal, with an audit report and incremental ingestion |
 
-Status: alpha (0.1.1). The package name follows my other e-means integrations
+Status: alpha (0.1.2). The package name follows my other e-means integrations
 ([emeans-haystack](https://github.com/ogaude/emeans-haystack),
 [emeans-dify](https://github.com/ogaude/emeans-dify)) rather than `langchain-<provider>`.
 
@@ -28,7 +28,7 @@ A GPU is optional:
 
 ```bash
 # AMD GPU (ROCm): install a ROCm build of torch first, then the emeans-rocm port.
-# Example for an RX 9000 card (gfx1200) on ROCm 10.1; see the emeans-rocm README for other targets.
+# Example for an RX 9060-series card (gfx1200) on ROCm 10.1; see the emeans-rocm README for other targets.
 pip install --extra-index-url https://stable.repo.amd.com/rocm/whl-next/ "torch[device-gfx1200]==2.14.0+rocm10.1.0"
 pip install "emeans-langchain[rocm]"
 
@@ -43,9 +43,8 @@ PyPI wheel (a CUDA build on Linux x86-64, never ROCm). Install the torch build f
 **Supported GPUs**: AMD through ROCm, as covered by emeans-rocm (RX 9000 / gfx120x tested by
 emeans-rocm; other targets compile-checked there). NVIDIA through CUDA uses upstream faiss
 e-means, which supports it, but **this package has not been tested on an NVIDIA GPU**. The GPU
-tests and the GPU columns in [BENCHMARKS.md](https://github.com/ogaude/emeans-langchain/blob/main/BENCHMARKS.md) were run on an AMD Radeon RX 9060 XT
-(gfx1200) with torch 2.14 for ROCm 10.1 and emeans-rocm 0.2.11; GPU tests skip themselves when
-torch sees no GPU.
+tests (in emeans-core, which holds the GPU code) and the GPU columns in [BENCHMARKS.md](https://github.com/ogaude/emeans-langchain/blob/main/BENCHMARKS.md) were run on an AMD Radeon RX 9060 XT
+(gfx1200) with torch 2.14 for ROCm 10.1 and emeans-rocm 0.2.11.
 
 ## Examples
 
@@ -186,13 +185,14 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
 | Bit-identical repeats (same seed) | yes, tested | not guaranteed by default; see below | not guaranteed |
 
 - `device="auto"` (default) uses a GPU only when one is visible to torch **and**
-  `n × k >= gpu_threshold` (default 1e6: about 10k documents in `sqrt(n)` clusters). Retrieval-
-  sized inputs stay on the CPU, where they are faster: on an RX 9060 XT, e-means training in a
-  warm process is 2 to 3× slower on the GPU at `n × k = 1e3`, 1.4 to 5× faster at 1e4, 7 to 8×
-  faster at 1e6 and 23 to 28× faster from 1e7 up. The first GPU fit in a process takes about
-  1.6 s (torch import, HIP start-up; 75 ms on the CPU), which 1e6 pays back within a few calls;
-  raise `gpu_threshold` for one-off
-  scripts on mid-sized batches, or pass `device="cpu"`. `device="cpu"` or `device="cuda"` forces a backend; `"cuda"` also
+  `n × k >= gpu_threshold` (default 1e6: about 10k documents in `sqrt(n)` clusters), so
+  retrieval-sized inputs stay on the CPU. On an RX 9060 XT, in a warm process, e-means training
+  on the GPU was 2 to 3.3× slower than the CPU fits of the same run at `n × k = 1e3`, 1.4 to 4.9×
+  faster at 1.1e4, 7 to 8× faster at 1e6 and 23 to 28× faster at 1.1e7 to 3.2e7 (the largest
+  measured). That run had imported torch first, which slows CPU fits: in a run that had not, the
+  CPU was also faster at 1.1e4 for d=384 (30.0 ms against 35.0 ms). The first GPU fit in a
+  process takes about 1.6 s (torch import, HIP start-up; 75 ms on the CPU): raise
+  `gpu_threshold` for one-off scripts on mid-sized batches, or pass `device="cpu"`. `device="cpu"` or `device="cuda"` forces a backend; `"cuda"` also
   means AMD GPUs under ROCm, as in torch. The active backend is logged once (logger
   `emeans_core`). If a GPU fit fails under `"auto"`, the CPU runs it instead with a warning.
 - `precision` only affects GPU training. Cluster labels always come from an FP32 assignment, and
@@ -209,8 +209,14 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
   (mean ARI 0.87 to 0.99 against 0.97 to 1.00). The k-means++ seeding gives most of the gain
   (BENCHMARKS.md, small-input defaults section).
 - Small CPU fits (`n × k × d <= 2e8`) run faiss single-threaded, scoped to the calling thread:
-  OpenMP start-up cost dominates them (75 ms against 7 ms for 50 documents), and larger fits up to
-  `1e9` were never more than about 10% slower single-threaded (backend section of BENCHMARKS.md).
+  OpenMP start-up cost dominates them (for 50 documents, 7 to 8 ms single-threaded against 75 to
+  82 ms with OpenMP). Up to that limit, single-threaded fits were faster in the run that had not
+  imported torch; with torch imported first, OpenMP was up to 11% faster from 2,000 documents
+  (backend section of BENCHMARKS.md).
+- **Import faiss before torch** if your application loads torch (local Hugging Face embeddings,
+  for instance) before the first fit: with torch imported first, CPU fits of 500 to 5,000
+  documents ran 1.1 to 2.9× slower in the BENCHMARKS.md backend table (torch and faiss each load
+  their own OpenMP runtime). `import faiss` before `import torch` avoided it.
 - **Determinism**: on the CPU, the same seed and input give bit-identical output (tested).
   On a GPU, emeans-rocm reports bit-identical repeats on an RX 9060 XT for the default Triton
   paths with revival on, but not on every path (PyTorch fallback, some dimensions). Pass

@@ -13,7 +13,7 @@ uv run mypy
 ```
 
 `--inexact` keeps a GPU torch build that you installed yourself (plain `uv sync` removes it).
-Tests marked `gpu` skip themselves when torch sees no GPU. CI runs the CPU suite on Python 3.11
+The GPU tests live in emeans-core. CI runs the CPU suite on Python 3.11
 and 3.14, each with the oldest supported (`1.0.0`) and the latest `langchain-core`.
 
 ## GPU tests and benchmarks
