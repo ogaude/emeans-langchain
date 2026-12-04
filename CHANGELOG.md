@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+Planned as 0.1.2.
+
+### Changed
+
+- Internal: the clustering backend and the duplicate check moved to
+  [emeans-core](https://github.com/ogaude/emeans-core), now a dependency (`emeans-core>=0.1,<0.2`);
+  no behaviour change. The public API, parameters and defaults are the same, and the results
+  (kept documents, absorbers, scores, cluster ids, metadata) are bit-identical to 0.1.1 on the CPU.
+  `faiss-cpu` comes through emeans-core instead of directly.
+- Backend log messages now come from the `emeans_core` logger (was `emeans_langchain`) and start
+  with "emeans-core backend". The `device="cuda"` error without a GPU now says to install a CUDA
+  or ROCm build of torch, and the dedup transformer's k-clamp warning starts with "dedup:".
+- `python -m emeans_langchain.env` also records emeans-core's version and source commit
+  (`emeans_core_git_sha`).
+- Benchmarks: the engine-level workloads (dedup on synthetic vectors, backend, seeding defaults)
+  moved to emeans-core; their results and `BENCHMARKS.md` are unchanged.
+
 ## [0.1.1] - 2026-12-04
 
 First release on PyPI. 0.1.0 was only uploaded to TestPyPI as a release rehearsal; 0.1.1 adds a

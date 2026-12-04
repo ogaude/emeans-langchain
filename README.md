@@ -18,11 +18,13 @@ Status: alpha (0.1.1). The package name follows my other e-means integrations
 ## Install
 
 ```bash
-pip install emeans-langchain            # CPU: langchain-core, numpy, faiss-cpu
+pip install emeans-langchain            # CPU: langchain-core, emeans-core (numpy, faiss-cpu)
 ```
 
 The CPU backend is e-means itself (`NumpyEmeans`, which ships with `faiss-cpu`), not a
-different k-means. A GPU is optional:
+different k-means. The clustering backend and the duplicate check come from
+[emeans-core](https://github.com/ogaude/emeans-core), shared with the other emeans integrations.
+A GPU is optional:
 
 ```bash
 # AMD GPU (ROCm): install a ROCm build of torch first, then the emeans-rocm port.
@@ -192,7 +194,7 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
   raise `gpu_threshold` for one-off
   scripts on mid-sized batches, or pass `device="cpu"`. `device="cpu"` or `device="cuda"` forces a backend; `"cuda"` also
   means AMD GPUs under ROCm, as in torch. The active backend is logged once (logger
-  `emeans_langchain`). If a GPU fit fails under `"auto"`, the CPU runs it instead with a warning.
+  `emeans_core`). If a GPU fit fails under `"auto"`, the CPU runs it instead with a warning.
 - `precision` only affects GPU training. Cluster labels always come from an FP32 assignment, and
   every duplicate decision is an FP32 cosine similarity.
 - `normalize=True` (default) L2-normalises vectors and runs e-means in spherical mode, so
