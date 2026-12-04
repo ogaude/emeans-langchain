@@ -224,7 +224,7 @@ def _by_row(
     q_rows = np.repeat(order, p)
     q_lab = probes[order].reshape(-1)
     q_col = np.tile(np.arange(p, dtype=np.int64), m)
-    srt = np.lexsort((q_col, q_rows, q_lab))
+    srt = np.lexsort((q_col, pos[q_rows], q_lab))  # inside a cluster: keep order, then probe column
     q_rows, q_lab, q_col = q_rows[srt], q_lab[srt], q_col[srt]
     first = np.ones(len(q_rows), dtype=bool)
     first[1:] = (q_lab[1:] != q_lab[:-1]) | (q_rows[1:] != q_rows[:-1])
@@ -331,10 +331,15 @@ def _candidate_pass(
         cols = index.q_col[index.q_lo[ci] : index.q_hi[ci]]
         for b0 in range(0, len(queries), block):
             qi = queries[b0 : b0 + block]
+            # Filed rows are in keep order: only those before the block's last query can lead it.
+            limit = int(np.searchsorted(mem_pos, pos[qi[-1]]))
+            if limit == 0:
+                continue
             if gpu is not None:
-                r, j, sv, total = _candidates(gpu.rows(qi), gpu.tensor(pos[qi]), mat, mem_key, cut, tile, top, gpu)
+                q_args = (gpu.rows(qi), gpu.tensor(pos[qi]))
+                r, j, sv, total = _candidates(*q_args, mat[:limit], mem_key[:limit], cut, tile, top, gpu)
             else:
-                r, j, sv, total = _candidates(x[qi], pos[qi], mat, mem_key, cut, tile, top)
+                r, j, sv, total = _candidates(x[qi], pos[qi], mat[:limit], mem_key[:limit], cut, tile, top)
             if len(r):
                 parts.append((qi[r], codes[j], j, cols[b0 : b0 + block][r], sv, mem_input[j]))
             over = np.flatnonzero(total > top)
@@ -455,26 +460,31 @@ def _candidates(
             r, j, s, count = gpu.tile(qx, q_pos, mat[t0 : t0 + tile], mem_pos[t0 : t0 + tile], cut, top)
         else:
             sims = qx @ mat[t0 : t0 + tile].T
-            ok = (sims >= cut) & (mem_pos[None, t0 : t0 + tile] < q_pos[:, None])
-            count = ok.sum(axis=1)
-            heavy = np.flatnonzero(count > top)
-            if len(heavy):
-                ok[heavy] = _truncate(sims[heavy], ok[heavy], top)
-            r, j = np.nonzero(ok)
+            r, j = np.nonzero(sims >= cut)  # few pairs: filter and rank them, not the whole tile
+            first = mem_pos[t0 + j] < q_pos[r]
+            r, j = r[first], j[first]
             s = sims[r, j]
+            count = np.bincount(r, minlength=len(qx))
+            if (count > top).any():
+                r, j, s = _best_per_row(r, j, s, top)
         total += count
         rs.append(r)
         js.append(j + t0)
         ss.append(s)
     r, j, sv = np.concatenate(rs), np.concatenate(js), np.concatenate(ss)
     if len(mat) > tile and len(r):  # merge tiles: best ``top`` per query again
-        srt = np.lexsort((j, -sv, r))
-        r, j, sv = r[srt], j[srt], sv[srt]
-        start = np.r_[0, np.flatnonzero(np.diff(r)) + 1]
-        rank = np.arange(len(r)) - np.repeat(start, np.diff(np.r_[start, len(r)]))
-        keep = rank < top
-        r, j, sv = r[keep], j[keep], sv[keep]
+        r, j, sv = _best_per_row(r, j, sv, top)
     return r, j, sv, total
+
+
+def _best_per_row(r: np.ndarray, j: np.ndarray, s: np.ndarray, top: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Keep the ``top`` most similar pairs of each row (earlier filed row ``j`` on ties)."""
+    srt = np.lexsort((j, -s, r))
+    r, j, s = r[srt], j[srt], s[srt]
+    start = np.r_[0, np.flatnonzero(np.diff(r)) + 1]
+    rank = np.arange(len(r)) - np.repeat(start, np.diff(np.r_[start, len(r)]))
+    keep = rank < top
+    return r[keep], j[keep], s[keep]
 
 
 def _recheck(
