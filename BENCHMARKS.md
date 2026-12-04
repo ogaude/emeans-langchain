@@ -208,9 +208,9 @@ CPU fits, d=384: single-threaded (the default when `n * k * d <= 2e8`) against O
 
 ## Small-input defaults: seeding and epochs
 
-Why `init="auto"` uses k-means++ and `nepochs=None` 20 epochs when `n * k <= 1e7`. Noisy clusters of equal size around random unit centres (d=384, per-dimension noise `spread`, normalised), `_backend.fit` on the CPU, FP32, spherical, 30 data and fit seeds per case. Inertia is the mean `1 - cosine` to the assigned centroid (lower is better; the change is the mean per-seed change against the default); ARI is against the true clusters; *worse* counts the seeds where the setting's inertia is higher than the default's.
+Partition quality of the small-input defaults (`init="auto"`: k-means++, `nepochs=None`: 20 epochs, used when `n * k <= 1e7`), measured here for `n * k` up to 3.3e4. Noisy clusters of equal size around random unit centres (d=384, per-dimension noise `spread`, normalised), `_backend.fit` on the CPU, FP32, spherical, 30 data and fit seeds per case. Inertia is the mean `1 - cosine` to the assigned centroid (lower is better; the change is the mean per-seed change against the default); ARI is against the true clusters; *worse* counts the seeds where the setting's inertia is higher than the default's.
 
-- **dev-cpu**: Intel(R) Core(TM) Ultra 5 225 (10 cores / 10 threads, 30.6 GiB RAM, governor powersave); GPU: none used; CachyOS, kernel 7.3.6-3-cachyos, bare-metal-or-vm; Python 3.12.13; emeans-langchain 0.1.1, emeans-rocm 0.2.11, faiss-cpu 1.16.0, langchain-core 1.9.0, numpy 2.5.5, torch 2.14.0+rocm10.1.0; BLAS scipy-openblas; git 7cbe642de0
+- **dev-cpu**: Intel(R) Core(TM) Ultra 5 225 (10 cores / 10 threads, 30.6 GiB RAM, governor powersave); GPU: none used; CachyOS, kernel 7.3.6-3-cachyos, bare-metal-or-vm; Python 3.12.13; emeans-langchain 0.1.1, emeans-rocm 0.2.11, faiss-cpu 1.16.0, langchain-core 1.9.0, numpy 2.5.5, torch 2.14.0+rocm10.1.0; BLAS scipy-openblas; git f06b40ca59
 
 | n | k | spread | setting | inertia | change | ARI mean | ARI min | worse |
 |---|---|---|---|---|---|---|---|---|
@@ -222,14 +222,14 @@ Why `init="auto"` uses k-means++ and `nepochs=None` 20 epochs when `n * k <= 1e7
 | 20 | 4 | 0.05 | k-means++, 5 epochs | 0.2231 | +0.4% | 0.986 | 0.58 | 1/30 |
 | 20 | 4 | 0.05 | sampled seeds, 20 epochs | 0.2421 | +9.0% | 0.906 | 0.58 | 7/30 |
 | 20 | 4 | 0.05 | e-means plain (sampled seeds, 5 epochs) | 0.2413 | +8.5% | 0.906 | 0.58 | 7/30 |
-| 50 | 4 | 0.03 | default (k-means++, 20 epochs) | 0.1256 | +0.0% | 1.000 | 1.00 | 0/30 |
-| 50 | 4 | 0.03 | k-means++, 5 epochs | 0.1256 | +0.0% | 1.000 | 1.00 | 0/30 |
-| 50 | 4 | 0.03 | sampled seeds, 20 epochs | 0.1416 | +12.7% | 0.949 | 0.61 | 4/30 |
-| 50 | 4 | 0.03 | e-means plain (sampled seeds, 5 epochs) | 0.1566 | +24.6% | 0.903 | 0.61 | 9/30 |
-| 50 | 4 | 0.05 | default (k-means++, 20 epochs) | 0.2583 | +0.0% | 1.000 | 1.00 | 0/30 |
-| 50 | 4 | 0.05 | k-means++, 5 epochs | 0.2618 | +1.4% | 0.987 | 0.62 | 1/30 |
-| 50 | 4 | 0.05 | sampled seeds, 20 epochs | 0.2778 | +7.5% | 0.925 | 0.61 | 6/30 |
-| 50 | 4 | 0.05 | e-means plain (sampled seeds, 5 epochs) | 0.2770 | +7.3% | 0.927 | 0.61 | 6/30 |
+| 48 | 4 | 0.03 | default (k-means++, 20 epochs) | 0.1256 | +0.0% | 1.000 | 1.00 | 0/30 |
+| 48 | 4 | 0.03 | k-means++, 5 epochs | 0.1256 | +0.0% | 1.000 | 1.00 | 0/30 |
+| 48 | 4 | 0.03 | sampled seeds, 20 epochs | 0.1416 | +12.7% | 0.949 | 0.61 | 4/30 |
+| 48 | 4 | 0.03 | e-means plain (sampled seeds, 5 epochs) | 0.1566 | +24.6% | 0.903 | 0.61 | 9/30 |
+| 48 | 4 | 0.05 | default (k-means++, 20 epochs) | 0.2583 | +0.0% | 1.000 | 1.00 | 0/30 |
+| 48 | 4 | 0.05 | k-means++, 5 epochs | 0.2618 | +1.4% | 0.987 | 0.62 | 1/30 |
+| 48 | 4 | 0.05 | sampled seeds, 20 epochs | 0.2778 | +7.5% | 0.925 | 0.61 | 6/30 |
+| 48 | 4 | 0.05 | e-means plain (sampled seeds, 5 epochs) | 0.2770 | +7.3% | 0.927 | 0.61 | 6/30 |
 | 100 | 4 | 0.03 | default (k-means++, 20 epochs) | 0.1317 | +0.0% | 1.000 | 1.00 | 0/30 |
 | 100 | 4 | 0.03 | k-means++, 5 epochs | 0.1317 | -0.0% | 1.000 | 1.00 | 0/30 |
 | 100 | 4 | 0.03 | sampled seeds, 20 epochs | 0.1317 | +0.0% | 1.000 | 1.00 | 0/30 |
@@ -254,14 +254,14 @@ Why `init="auto"` uses k-means++ and `nepochs=None` 20 epochs when `n * k <= 1e7
 | 200 | 10 | 0.05 | k-means++, 5 epochs | 0.2763 | -0.2% | 0.974 | 0.87 | 4/30 |
 | 200 | 10 | 0.05 | sampled seeds, 20 epochs | 0.2777 | +0.3% | 0.970 | 0.86 | 6/30 |
 | 200 | 10 | 0.05 | e-means plain (sampled seeds, 5 epochs) | 0.2911 | +5.2% | 0.925 | 0.69 | 14/30 |
-| 1,000 | 32 | 0.03 | default (k-means++, 20 epochs) | 0.1424 | +0.0% | 0.972 | 0.92 | 0/30 |
-| 1,000 | 32 | 0.03 | k-means++, 5 epochs | 0.1447 | +1.8% | 0.967 | 0.92 | 16/30 |
-| 1,000 | 32 | 0.03 | sampled seeds, 20 epochs | 0.1562 | +9.9% | 0.936 | 0.86 | 28/30 |
-| 1,000 | 32 | 0.03 | e-means plain (sampled seeds, 5 epochs) | 0.1714 | +20.6% | 0.895 | 0.78 | 30/30 |
-| 1,000 | 32 | 0.05 | default (k-means++, 20 epochs) | 0.2864 | +0.0% | 0.960 | 0.89 | 0/30 |
-| 1,000 | 32 | 0.05 | k-means++, 5 epochs | 0.2908 | +1.6% | 0.947 | 0.88 | 23/30 |
-| 1,000 | 32 | 0.05 | sampled seeds, 20 epochs | 0.2898 | +1.3% | 0.949 | 0.92 | 19/30 |
-| 1,000 | 32 | 0.05 | e-means plain (sampled seeds, 5 epochs) | 0.3012 | +5.3% | 0.914 | 0.86 | 26/30 |
+| 1,024 | 32 | 0.03 | default (k-means++, 20 epochs) | 0.1427 | +0.0% | 0.972 | 0.92 | 0/30 |
+| 1,024 | 32 | 0.03 | k-means++, 5 epochs | 0.1461 | +2.6% | 0.964 | 0.92 | 16/30 |
+| 1,024 | 32 | 0.03 | sampled seeds, 20 epochs | 0.1558 | +9.6% | 0.937 | 0.86 | 23/30 |
+| 1,024 | 32 | 0.03 | e-means plain (sampled seeds, 5 epochs) | 0.1698 | +19.4% | 0.904 | 0.83 | 29/30 |
+| 1,024 | 32 | 0.05 | default (k-means++, 20 epochs) | 0.2846 | +0.0% | 0.968 | 0.92 | 0/30 |
+| 1,024 | 32 | 0.05 | k-means++, 5 epochs | 0.2890 | +1.6% | 0.954 | 0.89 | 22/30 |
+| 1,024 | 32 | 0.05 | sampled seeds, 20 epochs | 0.2906 | +2.1% | 0.947 | 0.89 | 24/30 |
+| 1,024 | 32 | 0.05 | e-means plain (sampled seeds, 5 epochs) | 0.3030 | +6.5% | 0.911 | 0.83 | 27/30 |
 
 ## Reproduce
 
