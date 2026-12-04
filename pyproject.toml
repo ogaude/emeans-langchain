@@ -10,7 +10,7 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.11"
-authors = [{ name = "ogaude" }]
+authors = [{ name = "Olivier Gaude", email = "ogaude.code@proton.me" }]
 keywords = [
     "langchain",
     "langchain-integration",

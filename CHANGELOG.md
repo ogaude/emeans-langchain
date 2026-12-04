@@ -22,6 +22,7 @@ Planned as 0.1.2.
   (`emeans_core_git_sha`).
 - Benchmarks: the engine-level workloads (dedup on synthetic vectors, backend, seeding defaults)
   moved to emeans-core; their results and `BENCHMARKS.md` are unchanged.
+- Package metadata and LICENSE name the author as Olivier Gaude (was the username `ogaude`).
 
 ## [0.1.1] - 2026-12-04
 
