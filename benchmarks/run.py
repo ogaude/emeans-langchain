@@ -32,7 +32,7 @@ import harness
 from emeans_langchain import EMeansDedupTransformer, _backend
 from emeans_langchain.env import collect_env
 
-WORKLOADS = ("dedup-synth", "dedup-real", "rerank", "filter", "backend")
+WORKLOADS = ("dedup-synth", "dedup-real", "rerank", "filter", "backend", "init")
 
 
 def _quality_vs_reference(x: np.ndarray, ref: _backend.FitOutput, got: _backend.FitOutput) -> dict[str, Any]:
@@ -499,6 +499,65 @@ def run_backend(args: argparse.Namespace, manifest: dict[str, Any]) -> None:
                 _backend.SINGLE_THREAD_MAX_WORK = saved
 
 
+def run_init(args: argparse.Namespace, manifest: dict[str, Any]) -> None:
+    """Partition quality of the ``init="auto"`` / ``nepochs=None`` defaults on retrieval-sized
+    inputs (k-means++ seeding, 20 epochs) against e-means' own sampled seeding and 5 epochs, and
+    each setting alone. Noisy clusters with known truth; 30 seeds per case; CPU, FP32."""
+    import statistics
+
+    from sklearn.metrics import adjusted_rand_score
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from tests.conftest import blobs
+
+    configs = {
+        "default (k-means++, 20 epochs)": ("k-means++", 20.0),
+        "k-means++, 5 epochs": ("k-means++", 5.0),
+        "sampled seeds, 20 epochs": ("sample", 20.0),
+        "e-means plain (sampled seeds, 5 epochs)": ("sample", 5.0),
+    }
+    seeds = range(30)
+    for n, k in ((20, 4), (50, 4), (100, 4), (100, 10), (200, 10), (1000, 32)):
+        for spread in (0.03, 0.05):  # per-dimension noise: norm about 0.6 and 1.0 against unit centres
+            per_config: dict[str, dict[str, list[float]]] = {c: {"inertia": [], "ari": []} for c in configs}
+            for seed in seeds:
+                x = blobs(k, n // k, dim=384, spread=spread, seed=1000 + seed)
+                x /= np.linalg.norm(x, axis=1, keepdims=True)
+                truth = np.repeat(np.arange(k), n // k)
+                for name, (init, nepochs) in configs.items():
+                    out = _backend.fit(x, k, spherical=True, seed=seed, device="cpu", init=init, nepochs=nepochs)
+                    c = out.centroids / np.maximum(np.linalg.norm(out.centroids, axis=1, keepdims=True), 1e-12)
+                    inertia = float(np.mean(1.0 - np.einsum("ij,ij->i", x, c[out.labels])))
+                    per_config[name]["inertia"].append(inertia)
+                    per_config[name]["ari"].append(float(adjusted_rand_score(truth, out.labels)))
+            base = per_config["default (k-means++, 20 epochs)"]
+            for name, values in per_config.items():
+                params = {
+                    "n": n,
+                    "d": 384,
+                    "k": k,
+                    "spread": spread,
+                    "config": name,
+                    "init": configs[name][0],
+                    "nepochs": configs[name][1],
+                    "seeds": len(seeds),
+                    "device": "cpu",
+                    "precision": "fp32",
+                }
+                quality = {
+                    "inertia_mean": statistics.fmean(values["inertia"]),
+                    "ari_vs_truth_mean": statistics.fmean(values["ari"]),
+                    "ari_vs_truth_min": min(values["ari"]),
+                    "inertia_rel_vs_default_mean": statistics.fmean(
+                        v / b - 1.0 for v, b in zip(values["inertia"], base["inertia"], strict=True)
+                    ),
+                    "seeds_worse_than_default": sum(
+                        v > b * (1 + 1e-6) for v, b in zip(values["inertia"], base["inertia"], strict=True)
+                    ),
+                }
+                _record(args, manifest, "init", params=params, quality=quality, status="ok")
+
+
 def _err(error: BaseException) -> dict[str, str]:
     return {"type": type(error).__name__, "message": str(error)[:500], "trace": traceback.format_exc()[-1500:]}
 
@@ -540,6 +599,7 @@ def main(argv: list[str] | None = None) -> int:
         "rerank": run_rerank,
         "filter": run_filter,
         "backend": run_backend,
+        "init": run_init,
     }
     failed = 0
     for workload in workloads:

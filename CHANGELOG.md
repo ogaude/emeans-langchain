@@ -6,7 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-04
+## [0.1.1] - 2026-12-04
+
+First release on PyPI. 0.1.0 was only uploaded to TestPyPI as a release rehearsal; 0.1.1 adds a
+recorded comparison behind the small-input `init` / `nepochs` defaults (`init` benchmark workload
+and its section in `BENCHMARKS.md`) and is otherwise the same code.
 
 ### Added
 
@@ -36,7 +40,8 @@ All notable changes to this project are documented here. The format follows
 - `neighbor_clusters` defaults to 2: it finds about half of the exact comparison's drops that 1
   misses, for 3 to 11% more time on 1M synthetic rows (CPU and GPU) and no measurable difference
   on real chunks.
-- Benchmark scripts (`benchmarks/`) with JSONL results and a generated `BENCHMARKS.md`.
+- Benchmark scripts (`benchmarks/`) with JSONL results and a generated `BENCHMARKS.md`, including
+  the partition quality of the small-input `init` / `nepochs` defaults.
 
-[Unreleased]: https://github.com/ogaude/emeans-langchain/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/ogaude/emeans-langchain/releases/tag/v0.1.0
+[Unreleased]: https://github.com/ogaude/emeans-langchain/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/ogaude/emeans-langchain/releases/tag/v0.1.1

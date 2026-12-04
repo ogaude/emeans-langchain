@@ -398,6 +398,40 @@ def backend(records: list[dict[str, Any]]) -> list[str]:
     return out
 
 
+def init_quality(records: list[dict[str, Any]]) -> list[str]:
+    runs = [r for r in records if r.get("workload") == "init" and r.get("status") == "ok"]
+    out = [
+        "## Small-input defaults: seeding and epochs",
+        "",
+        'Why `init="auto"` uses k-means++ and `nepochs=None` 20 epochs when `n * k <= 1e7`. Noisy '
+        "clusters of equal size around random unit centres (d=384, per-dimension noise `spread`, "
+        "normalised), `_backend.fit` on the CPU, FP32, spherical, 30 data and fit seeds per case. "
+        "Inertia is the mean `1 - cosine` to the assigned centroid (lower is better; the change is the "
+        "mean per-seed change against the default); ARI is against the true clusters; *worse* counts "
+        "the seeds where the setting's inertia is higher than the default's.",
+        "",
+    ]
+    out += (_platforms(runs) or ["- no results yet"]) + [""]
+    out += [
+        "| n | k | spread | setting | inertia | change | ARI mean | ARI min | worse |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    cases = sorted({(r["params"]["n"], r["params"]["k"], r["params"]["spread"]) for r in runs})
+    configs = list(dict.fromkeys(r["params"]["config"] for r in runs))
+    for n, k, spread in cases:
+        for config in configs:
+            record = _latest(runs, n=n, k=k, spread=spread, config=config)
+            if record is None:
+                continue
+            q = record["quality"]
+            out.append(
+                f"| {n:,} | {k} | {spread} | {config} | {q['inertia_mean']:.4f} | "
+                f"{100 * q['inertia_rel_vs_default_mean']:+.1f}% | {q['ari_vs_truth_mean']:.3f} | "
+                f"{q['ari_vs_truth_min']:.2f} | {q['seeds_worse_than_default']}/{record['params']['seeds']} |"
+            )
+    return out
+
+
 def render(records: list[dict[str, Any]]) -> str:
     files = sorted({r["_file"] for r in records})
     lines = [
@@ -409,7 +443,7 @@ def render(records: list[dict[str, Any]]) -> str:
         "",
         METHODOLOGY,
     ]
-    for section in (dedup_synth, dedup_tradeoff, dedup_real, rerank, clustering_filter, backend):
+    for section in (dedup_synth, dedup_tradeoff, dedup_real, rerank, clustering_filter, backend, init_quality):
         lines += [*section(records), ""]
     lines += [
         "## Reproduce",
