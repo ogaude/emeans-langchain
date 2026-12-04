@@ -42,8 +42,8 @@ KMEANS_PP_MAX_WORK = 1e7
 SINGLE_THREAD_MAX_WORK = 2e8
 """CPU fits with ``n * k * d`` up to this run faiss single-threaded: OpenMP start-up costs several
 milliseconds per call, which dominates small (retrieval-sized) problems: on a 10-core CPU, 50 to
-200 rows took 7 to 14 ms single-threaded against 29 to 75 ms with OpenMP, and fits up to
-``n * k * d = 1.1e9`` ran within 10% either way (BENCHMARKS.md, backend section)."""
+200 rows took 7 to 14 ms single-threaded against 29 to 75 ms with OpenMP, and from 2,000 rows up to
+``n * k * d = 1.1e9`` the two were within about 10% of each other (BENCHMARKS.md, backend section)."""
 
 SMALL_NEPOCHS = 20.0
 """Epochs used by ``nepochs=None`` when ``n * k <= KMEANS_PP_MAX_WORK``."""

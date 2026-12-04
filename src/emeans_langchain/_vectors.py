@@ -156,7 +156,7 @@ def l2_normalize(x: np.ndarray) -> np.ndarray:
 
 
 def prepare(x: np.ndarray, normalize: bool) -> np.ndarray:
-    """Normalised copy when ``normalize``; otherwise reject all-zero rows only when clustering needs a direction."""
+    """Normalised copy when ``normalize``; otherwise the FP32 input unchanged (all-zero rows allowed)."""
     if normalize:
         return l2_normalize(x)
     return np.ascontiguousarray(x, dtype=np.float32)

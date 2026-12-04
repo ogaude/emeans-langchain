@@ -207,7 +207,7 @@ def _by_row(
     where two similarities differ by float rounding only (matrix products and matrix-vector
     products may round differently). Rows whose leader is the most similar kept row are the same.
     With ``device="gpu"`` the candidate products run on the GPU in FP32; rows with more than
-    ``top`` candidates are still ranked on the CPU, so ties are broken the same way.
+    ``top`` candidates are ranked with a stable sort, so ties are broken the same way.
 
     Truncated lists with no kept candidate, and dense clusters (a block of rows probing it where
     most candidate lists overflow ``top``, as with piles of near-identical vectors, which leave the

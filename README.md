@@ -34,9 +34,9 @@ pip install "emeans-langchain[rocm]"
 pip install "emeans-langchain[gpu]"
 ```
 
-`[rocm]` adds `emeans-rocm` (AMD kernels through Triton); `[gpu]` adds `torch` and uses the stock
-faiss e-means GPU code. Neither extra installs a GPU build of torch for you: pip would pick the
-wrong one.
+`[rocm]` adds `emeans-rocm` (AMD kernels through Triton) and does not install torch. `[gpu]` only
+requires `torch` and uses the stock faiss e-means GPU code: if no torch is installed, pip takes the
+PyPI wheel (a CUDA build on Linux x86-64, never ROCm). Install the torch build for your GPU first.
 
 **Supported GPUs**: AMD through ROCm, as covered by emeans-rocm (RX 9000 / gfx120x tested by
 emeans-rocm; other targets compile-checked there). NVIDIA through CUDA uses upstream faiss
@@ -66,8 +66,8 @@ there are fewer documents than clusters. Documented differences:
   to cluster raw vectors by Euclidean distance like the original;
 - returned documents get `metadata["emeans_cluster_id"]` (opt out with `add_metadata=False`);
 - the original returns stateful documents that carry their embedding for the next filter in a
-  `DocumentCompressorPipeline`; this one returns plain `Document` copies (stateful inputs stay
-  stateful);
+  `DocumentCompressorPipeline`; this one returns plain `Document` copies when it adds metadata
+  (stateful inputs stay stateful);
 - e-means and scikit-learn's `KMeans` are different algorithms. On well-separated clusters the
   tests get the same documents as the original. On overlapping clusters the partitions differ
   legitimately. On the noisy clusters of [BENCHMARKS.md](https://github.com/ogaude/emeans-langchain/blob/main/BENCHMARKS.md) the two agree fully
@@ -152,7 +152,7 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
 - Blocking is for large batches. On that 20k-chunk corpus, exact comparison
   (`num_clusters=1, max_cluster_size=10**9`) took 0.6 s against 1.4 s for blocking on the CPU,
   and recalled more (66% against 62% with 1 neighbour and 64% with 2). With e-means on an
-  RX 9060 XT, blocking took 0.30 to 0.40 s (e-means 41 to 51 ms against 1.1 s on the CPU) with
+  RX 9060 XT, blocking took 0.30 to 0.36 s (e-means 41 to 50 ms against 1.1 s on the CPU) with
   about the same recall. On 100k synthetic vectors, blocking took 2.3 to 5.6 s on a 10-core CPU
   and 0.42 to 0.83 s with the GPU, with 99% recall. On 1M vectors it took 38 to 91 s on the CPU,
   of which e-means training was 25 to 62 s, and 3.6 to 9 s with the GPU (e-means 0.7 to 1.8 s in
@@ -161,17 +161,17 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
   timings use `neighbor_clusters=1`; the default of 2 costs 3 to 11% more on the synthetic data
   (CPU and GPU) and is within noise on the real corpus.
 - Recall against the exact comparison (every chunk against every earlier kept chunk), share of its
-  drops that blocking also makes:
+  drops that blocking also makes (real chunks: CPU and GPU FP32; synthetic rows: GPU FP32):
 
   | data | 0 neighbours | 1 neighbour | 2 neighbours (default) |
   |---|---|---|---|
   | real chunks, threshold 0.92 | 80% | 91% | 95% |
-  | real chunks, threshold 0.95 | 88% | 96% | 98% to 98.5% |
+  | real chunks, threshold 0.95 | 88% to 88.5% | 96% | 98% to 98.5% |
   | 1M synthetic, d=384 | 89% | 96% | 98% |
   | 1M synthetic, d=1024 | 96% | 99% | 99.4% |
 
   Missed duplicates are kept, never wrongly dropped. On 1M rows with a GPU, the exact comparison
-  took 1.8 to 3.1 minutes against 4.6 to 9.6 s for 2 neighbours.
+  took 1.8 to 3.1 minutes against 4.6 to 9.5 s for 2 neighbours.
 
 ## Backends, precision and determinism
 
@@ -205,7 +205,7 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
   noticeably worse partitions on retrieval-sized inputs in my tests.
 - Small CPU fits (`n × k × d <= 2e8`) run faiss single-threaded, scoped to the calling thread:
   OpenMP start-up cost dominates them (75 ms against 7 ms for 50 documents), and larger fits up to
-  `1e9` ran as fast single-threaded (backend section of BENCHMARKS.md).
+  `1e9` were never more than about 10% slower single-threaded (backend section of BENCHMARKS.md).
 - **Determinism**: on the CPU, the same seed and input give bit-identical output (tested).
   On a GPU, emeans-rocm reports bit-identical repeats on an RX 9060 XT for the default Triton
   paths with revival on, but not on every path (PyTorch fallback, some dimensions). Pass
@@ -226,15 +226,17 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
 | Exact duplicates | Filter / compressor: clustered together; dedup: dropped with a score of 1.0 (up to FP32 rounding) |
 
 Metadata keys written by this package all start with `emeans_`. Existing keys are never
-overwritten (a warning is logged once), inputs are never mutated, and `add_metadata=False`
-turns it off.
+overwritten (a warning is logged once), input metadata is never mutated (stateful documents get
+their computed embedding in `state`, as with langchain-community), and `add_metadata=False` turns
+it off.
 
 ## Async
 
 `atransform_documents` and `acompress_documents` call the embeddings' async methods
 (`aembed_documents`, `aembed_query`) and, for a `VectorStore` reference,
-`asimilarity_search_by_vector`; clustering and similarity work run in a worker thread
-(`asyncio.to_thread`), never on the event loop.
+`asimilarity_search_by_vector`; clustering and the duplicate check run in a worker thread
+(`asyncio.to_thread`). Only the per-chunk comparison with the `VectorStore` hits (`reference_k`
+vectors per chunk) runs on the event loop.
 
 `import emeans_langchain` does not import faiss, torch or emeans-rocm; the backend loads on first
 use, once per process, under a lock.

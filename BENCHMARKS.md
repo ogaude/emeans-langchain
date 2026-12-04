@@ -209,7 +209,7 @@ CPU fits, d=384: single-threaded (the default when `n * k * d <= 2e8`) against O
 ## Reproduce
 
 ```bash
-uv sync --group bench
+uv sync --group bench --inexact  # keeps a GPU torch build installed
 python benchmarks/run.py --alias <your-host-alias> --device cpu all
 # on a GPU machine (ROCm or CUDA torch installed):
 python benchmarks/run.py --alias <alias> --device cuda --precisions fp32,bf16,fp16 \
