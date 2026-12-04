@@ -12,6 +12,8 @@ never as an N x N matrix.
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 
 TOL = 1e-6
@@ -86,6 +88,7 @@ def leader_dedup(
     ref_labels: np.ndarray | None = None,
     block: int = 1024,
     tile: int = 8192,
+    device: str = "cpu",
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return ``(absorber, score)`` for every row of ``x``.
 
@@ -99,6 +102,8 @@ def leader_dedup(
         ref_labels: Own cluster of each reference row.
         block: Rows processed together. Peak extra memory is about ``block * (block + tile)`` floats.
         tile: Kept rows compared per matrix product.
+        device: ``"gpu"`` computes the candidate similarities of the multi-probe check on the GPU
+            (FP32, torch); the CPU is used otherwise, and if the GPU fails.
     """
     n, d = x.shape
     absorber = np.full(n, KEPT, dtype=np.int64)
@@ -111,7 +116,7 @@ def leader_dedup(
     if probes.shape[1] == 1:
         _by_cluster(x, order, probes[:, 0], cut, kept, absorber, score, block, tile)
     else:
-        _by_row(x, order, probes, cut, kept, absorber, score)
+        _by_row(x, order, probes, cut, kept, absorber, score, device=device)
     np.clip(score, -1.0, 1.0, out=score)
     return absorber, score
 
@@ -185,6 +190,7 @@ def _by_row(
     block: int = 2048,
     tile: int = 8192,
     top: int = 8,
+    device: str = "cpu",
 ) -> None:
     """Several probes per row: the leader rule in two passes.
 
@@ -201,6 +207,8 @@ def _by_row(
     Every drop is backed by an FP32 similarity >= ``cut``, as in ``_by_row_loop``; both agree except
     where two similarities differ by float rounding only (matrix products and matrix-vector
     products may round differently). Rows whose leader is the most similar kept row are the same.
+    With ``device="gpu"`` the candidate products run on the GPU in FP32; rows with more than
+    ``top`` candidates are still ranked on the CPU, so ties are broken the same way.
     """
     n = x.shape[0]
     m = len(order)
@@ -228,22 +236,18 @@ def _by_row(
     m_lo, m_hi = np.searchsorted(mem_lab, clusters, "left"), np.searchsorted(mem_lab, clusters, "right")
     q_lo, q_hi = np.searchsorted(q_lab, clusters, "left"), np.searchsorted(q_lab, clusters, "right")
 
-    parts: list[tuple[np.ndarray, ...]] = []  # (row, code, filed position, column, similarity, input row)
-    trunc: list[tuple[np.ndarray, np.ndarray]] = []
-    for ci, c in enumerate(clusters.tolist()):
-        mat, codes, mem_input, mem_pos = _filed(x, kept.get(c), mem_rows[m_lo[ci] : m_hi[ci]], pos)
-        if len(mat) == 0:
-            continue
-        queries = q_rows[q_lo[ci] : q_hi[ci]]
-        cols = q_col[q_lo[ci] : q_hi[ci]]
-        for b0 in range(0, len(queries), block):
-            qi = queries[b0 : b0 + block]
-            r, j, sv, total = _candidates(x[qi], pos[qi], mat, mem_pos, cut, tile, top)
-            if len(r):
-                parts.append((qi[r], codes[j], j, cols[b0 : b0 + block][r], sv, mem_input[j]))
-            over = np.flatnonzero(total > top)
-            if len(over):
-                trunc.append((qi[over], np.full(len(over), c, dtype=np.int64)))
+    index = _ClusterIndex(clusters, mem_rows, m_lo, m_hi, q_rows, q_col, q_lo, q_hi, pos)
+    parts: list[tuple[np.ndarray, ...]] | None = None
+    if device == "gpu":
+        try:
+            parts, trunc = _candidate_pass(x, kept, index, cut, max(block, 4096), tile, top, _GpuSims(x))
+        except Exception as error:  # out of memory, broken driver...: the CPU gives the same answer
+            from emeans_langchain._backend import warn_once
+
+            warn_once("gpu-dedup", "GPU duplicate check failed (%s); using the CPU", error)
+            parts = None
+    if parts is None:
+        parts, trunc = _candidate_pass(x, kept, index, cut, block, tile, top, None)
     if not parts:
         return
 
@@ -283,6 +287,140 @@ def _by_row(
             absorber[j], score[j] = b_code, b_sim
 
 
+class _ClusterIndex:
+    """Filed (member) and probing (query) rows of every probed cluster, as sorted slices."""
+
+    __slots__ = ("clusters", "m_hi", "m_lo", "mem_rows", "pos", "q_col", "q_hi", "q_lo", "q_rows")
+
+    def __init__(self, *arrays: np.ndarray) -> None:
+        (
+            self.clusters,
+            self.mem_rows,
+            self.m_lo,
+            self.m_hi,
+            self.q_rows,
+            self.q_col,
+            self.q_lo,
+            self.q_hi,
+            self.pos,
+        ) = arrays
+
+
+def _candidate_pass(
+    x: np.ndarray,
+    kept: dict[int, _Kept],
+    index: _ClusterIndex,
+    cut: np.float32,
+    block: int,
+    tile: int,
+    top: int,
+    gpu: _GpuSims | None,
+) -> tuple[list[tuple[np.ndarray, ...]], list[tuple[np.ndarray, np.ndarray]]]:
+    """Candidate pairs of every probed cluster: ``(row, code, filed position, column, similarity,
+    input row)`` parts, and the (row, cluster) lists that were truncated to ``top``."""
+    pos = index.pos
+    parts: list[tuple[np.ndarray, ...]] = []
+    trunc: list[tuple[np.ndarray, np.ndarray]] = []
+    for ci, c in enumerate(index.clusters.tolist()):
+        store = kept.get(c)
+        members = index.mem_rows[index.m_lo[ci] : index.m_hi[ci]]
+        codes, mem_input, mem_pos = _filed_meta(store, members, pos)
+        if len(codes) == 0:
+            continue
+        mat: Any = gpu.filed(store, members) if gpu is not None else _filed(x, store, members, pos)[0]
+        mem_key: Any = gpu.tensor(mem_pos) if gpu is not None else mem_pos
+        queries = index.q_rows[index.q_lo[ci] : index.q_hi[ci]]
+        cols = index.q_col[index.q_lo[ci] : index.q_hi[ci]]
+        for b0 in range(0, len(queries), block):
+            qi = queries[b0 : b0 + block]
+            if gpu is not None:
+                r, j, sv, total = _candidates(gpu.rows(qi), gpu.tensor(pos[qi]), mat, mem_key, cut, tile, top, gpu)
+            else:
+                r, j, sv, total = _candidates(x[qi], pos[qi], mat, mem_key, cut, tile, top)
+            if len(r):
+                parts.append((qi[r], codes[j], j, cols[b0 : b0 + block][r], sv, mem_input[j]))
+            over = np.flatnonzero(total > top)
+            if len(over):
+                trunc.append((qi[over], np.full(len(over), c, dtype=np.int64)))
+    return parts, trunc
+
+
+class _GpuSims:
+    """FP32 similarity tiles on the GPU (torch). The input rows are uploaded once when they fit in
+    a third of the free memory, otherwise per cluster."""
+
+    def __init__(self, x: np.ndarray) -> None:
+        from emeans_langchain._backend import _torch
+
+        torch = _torch()
+        self.torch = torch
+        self.x = x
+        free, _ = torch.cuda.mem_get_info()
+        self.xg = torch.from_numpy(np.ascontiguousarray(x)).to("cuda") if x.nbytes <= free / 3 else None
+
+    def tensor(self, a: np.ndarray) -> Any:
+        return self.torch.from_numpy(np.ascontiguousarray(a)).to("cuda")
+
+    def rows(self, idx: np.ndarray) -> Any:
+        if self.xg is not None:
+            return self.xg.index_select(0, self.tensor(idx))
+        return self.tensor(self.x[idx])
+
+    def filed(self, store: _Kept | None, members: np.ndarray) -> Any:
+        mat = self.rows(members)
+        if store is not None and store.count:
+            mat = self.torch.cat([self.tensor(store.mat[: store.count]), mat])
+        return mat
+
+    def tile(
+        self, qx: Any, q_pos: Any, mat: Any, mem_pos: Any, cut: np.float32, top: int
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Candidates of one tile: (query, filed row, similarity) and the per-query counts."""
+        sims = qx @ mat.T
+        ok = (sims >= float(cut)) & (mem_pos[None, :] < q_pos[:, None])
+        count = ok.sum(dim=1)
+        heavy = (count > top).nonzero(as_tuple=True)[0]
+        rh = jh = None
+        sh = None
+        if len(heavy):  # rare: rank these rows on the CPU, where ties keep the earlier filed row
+            h_ok = _truncate(sims[heavy].cpu().numpy(), ok[heavy].cpu().numpy(), top)
+            hr, jh = np.nonzero(h_ok)
+            sh = sims[heavy].cpu().numpy()[hr, jh]
+            rh = heavy.cpu().numpy()[hr]
+            ok[heavy] = False
+        r_t, j_t = ok.nonzero(as_tuple=True)
+        sv = sims[r_t, j_t].cpu().numpy()
+        r, j = r_t.cpu().numpy(), j_t.cpu().numpy()
+        if rh is not None:
+            r, j, sv = np.concatenate([r, rh]), np.concatenate([j, jh]), np.concatenate([sv, sh])
+        return r, j, sv, count.cpu().numpy()
+
+
+def _truncate(sims: np.ndarray, ok: np.ndarray, top: int) -> np.ndarray:
+    """Keep, in each row of ``ok``, only its ``top`` most similar entries (earlier column on ties)."""
+    masked = np.where(ok, sims, -np.inf)
+    best = np.argsort(-masked, axis=1, kind="stable")[:, :top]
+    sub = np.zeros_like(ok)
+    np.put_along_axis(sub, best, True, axis=1)
+    out: np.ndarray = sub & ok
+    return out
+
+
+def _filed_meta(store: _Kept | None, members: np.ndarray, pos: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Absorber codes, input rows (-1 for a reference row) and keep positions (-1 for a reference
+    row, earlier than every input row) of the rows filed in one cluster, in leader order."""
+    n_ref = store.count if store is not None else 0
+    if n_ref == 0:
+        return members, members, pos[members]
+    assert store is not None
+    neg = np.full(n_ref, -1, dtype=np.int64)
+    return (
+        np.concatenate([store.codes[:n_ref], members]),
+        np.concatenate([neg, members]),
+        np.concatenate([neg, pos[members]]),
+    )
+
+
 def _filed(
     x: np.ndarray, store: _Kept | None, members: np.ndarray, pos: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -290,20 +428,21 @@ def _filed(
 
     Returns the vectors, their absorber codes, their input row (-1 for a reference row) and their
     keep position (-1 for a reference row, earlier than every input row)."""
+    codes, mem_input, mem_pos = _filed_meta(store, members, pos)
     n_ref = store.count if store is not None else 0
-    if n_ref == 0:
-        return x[members], members, members, pos[members]
-    assert store is not None
-    return (
-        np.concatenate([store.mat[:n_ref], x[members]]),
-        np.concatenate([store.codes[:n_ref], members]),
-        np.concatenate([np.full(n_ref, -1, dtype=np.int64), members]),
-        np.concatenate([np.full(n_ref, -1, dtype=np.int64), pos[members]]),
-    )
+    mat = x[members] if n_ref == 0 else np.concatenate([store.mat[:n_ref], x[members]])  # type: ignore[union-attr]
+    return mat, codes, mem_input, mem_pos
 
 
 def _candidates(
-    qx: np.ndarray, q_pos: np.ndarray, mat: np.ndarray, mem_pos: np.ndarray, cut: np.float32, tile: int, top: int
+    qx: Any,
+    q_pos: Any,
+    mat: Any,
+    mem_pos: Any,
+    cut: np.float32,
+    tile: int,
+    top: int,
+    gpu: _GpuSims | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Candidate pairs (query, filed row) with similarity >= ``cut`` and the filed row first.
 
@@ -314,21 +453,21 @@ def _candidates(
     js: list[np.ndarray] = []
     ss: list[np.ndarray] = []
     for t0 in range(0, len(mat), tile):
-        sims = qx @ mat[t0 : t0 + tile].T
-        ok = (sims >= cut) & (mem_pos[None, t0 : t0 + tile] < q_pos[:, None])
-        count = ok.sum(axis=1)
+        if gpu is not None:
+            r, j, s, count = gpu.tile(qx, q_pos, mat[t0 : t0 + tile], mem_pos[t0 : t0 + tile], cut, top)
+        else:
+            sims = qx @ mat[t0 : t0 + tile].T
+            ok = (sims >= cut) & (mem_pos[None, t0 : t0 + tile] < q_pos[:, None])
+            count = ok.sum(axis=1)
+            heavy = np.flatnonzero(count > top)
+            if len(heavy):
+                ok[heavy] = _truncate(sims[heavy], ok[heavy], top)
+            r, j = np.nonzero(ok)
+            s = sims[r, j]
         total += count
-        heavy = np.flatnonzero(count > top)
-        if len(heavy):
-            masked = np.where(ok[heavy], sims[heavy], -np.inf)
-            best = np.argsort(-masked, axis=1, kind="stable")[:, :top]
-            sub = np.zeros((len(heavy), ok.shape[1]), dtype=bool)
-            np.put_along_axis(sub, best, True, axis=1)
-            ok[heavy] = sub
-        r, j = np.nonzero(ok)
         rs.append(r)
         js.append(j + t0)
-        ss.append(sims[r, j])
+        ss.append(s)
     r, j, sv = np.concatenate(rs), np.concatenate(js), np.concatenate(ss)
     if len(mat) > tile and len(r):  # merge tiles: best ``top`` per query again
         srt = np.lexsort((j, -sv, r))

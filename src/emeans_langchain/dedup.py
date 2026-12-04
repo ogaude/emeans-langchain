@@ -324,7 +324,14 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
             order = order[~matched[order]]
             absorber[matched] = -2  # placeholder: handled through store_match
         sub_absorber, sub_score = leader_dedup(
-            unit, order, probes, self.threshold, ref_x=ref_x, ref_labels=ref_labels, block=self.block_size
+            unit,
+            order,
+            probes,
+            self.threshold,
+            ref_x=ref_x,
+            ref_labels=ref_labels,
+            block=self.block_size,
+            device="gpu" if backend == "gpu" else "cpu",
         )
         visited = np.zeros(n, dtype=bool)
         visited[order] = True

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 import pytest
@@ -19,7 +21,7 @@ def _run(
     threshold: float,
     ref_x: np.ndarray | None = None,
     ref_labels: np.ndarray | None = None,
-    **kwargs: int,
+    **kwargs: Any,
 ) -> tuple[np.ndarray, np.ndarray]:
     n, d = x.shape
     absorber = np.full(n, core.KEPT, dtype=np.int64)
@@ -148,3 +150,61 @@ def test_probes_skip_own_cluster_and_pad() -> None:
             others = [int(c) for c in near[row] if c != labels[row]][:neighbors]
             others += [int(labels[row])] * (neighbors - len(others))
             assert probes[row].tolist() == [int(labels[row]), *others]
+
+
+# ---------------------------------------------------------------- GPU candidate products
+
+
+def _gpu_cases() -> list[tuple[str, np.ndarray, np.ndarray, np.ndarray, float, np.ndarray | None, np.ndarray | None]]:
+    cases = []
+    x, _ = near_duplicates(1500, 0.3, dim=24, noise=0.25, seed=0)
+    order = np.random.default_rng(0).permutation(len(x))
+    cases.append(("near", x, order, _clustered_probes(x, 25, 2, 0), 0.92, None, None))
+    rng = np.random.default_rng(7)
+    base = rng.standard_normal((40, 12)).astype(np.float32)
+    base /= np.linalg.norm(base, axis=1, keepdims=True)
+    xc = base[rng.integers(0, 40, 900)]
+    ref_x = np.vstack([base[:10], base[:5]])
+    probes = rng.integers(0, 6, (len(xc), 3)).astype(np.int64)
+    probes[::7, 2] = probes[::7, 0]
+    ref_labels = rng.integers(0, 6, len(ref_x)).astype(np.int64)
+    cases.append(("copies", xc, rng.permutation(len(xc)), probes, 0.95, ref_x, ref_labels))
+    return cases
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("upload_once", [True, False])
+def test_gpu_candidates_match_row_loop(
+    upload_once: bool, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    if not upload_once:  # the vectors "do not fit": rows are uploaded per cluster
+        original = core._GpuSims.__init__
+
+        def per_cluster(self: core._GpuSims, x: np.ndarray) -> None:
+            original(self, x)
+            self.xg = None
+
+        monkeypatch.setattr(core._GpuSims, "__init__", per_cluster)
+    with caplog.at_level(logging.WARNING, logger="emeans_langchain"):
+        for name, x, order, probes, threshold, ref_x, ref_labels in _gpu_cases():
+            want = _run(core._by_row_loop, x, order, probes, threshold, ref_x, ref_labels)
+            for top, tile in ((8, 8192), (2, 100)):
+                got = _run(
+                    core._by_row, x, order, probes, threshold, ref_x, ref_labels, top=top, tile=tile, device="gpu"
+                )
+                _assert_same(x, ref_x, got, want, ties=name == "copies")
+    assert "GPU duplicate check failed" not in caplog.text
+
+
+def test_gpu_failure_falls_back_to_cpu(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    def broken(self: core._GpuSims, x: np.ndarray) -> None:
+        raise RuntimeError("HIP out of memory")
+
+    monkeypatch.setattr(core._GpuSims, "__init__", broken)
+    x, _ = near_duplicates(500, 0.3, dim=16, noise=0.2, seed=1)
+    probes = _clustered_probes(x, 8, 2, 1)
+    order = np.arange(len(x))
+    with caplog.at_level(logging.WARNING, logger="emeans_langchain"):
+        got = _run(core._by_row, x, order, probes, 0.9, device="gpu")
+    assert "GPU duplicate check failed (HIP out of memory); using the CPU" in caplog.text
+    _assert_same(x, None, got, _run(core._by_row_loop, x, order, probes, 0.9), ties=False)
