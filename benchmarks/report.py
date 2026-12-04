@@ -36,7 +36,8 @@ METHODOLOGY = """\
 - **Timing**: `time.perf_counter_ns`; warm-up runs are excluded, then at least 5 timed repeats
   (50 queries for the reranker). Tables show the median, with p95 / min / stdev in the raw JSONL.
 - **GPU**: the GPU is synchronised before a timer stops. *End-to-end* includes host-to-device
-  transfer and the CPU-side duplicate check; *compute* is e-means training alone as measured by
+  transfer and the duplicate check (its similarity products on the GPU, the leader rule on the
+  CPU); *compute* is e-means training alone as measured by
   the backend.
 - **Embeddings are not included**: every workload uses precomputed vectors.
 - **Memory**: peak host RSS sampled every 5 ms during the timed runs; peak VRAM from

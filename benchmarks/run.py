@@ -32,7 +32,7 @@ import harness
 from emeans_langchain import EMeansDedupTransformer, _backend
 from emeans_langchain.env import collect_env
 
-WORKLOADS = ("dedup-synth", "dedup-real", "rerank", "filter")
+WORKLOADS = ("dedup-synth", "dedup-real", "rerank", "filter", "backend")
 
 
 def _quality_vs_reference(x: np.ndarray, ref: _backend.FitOutput, got: _backend.FitOutput) -> dict[str, Any]:
@@ -404,6 +404,100 @@ def run_filter(args: argparse.Namespace, manifest: dict[str, Any]) -> None:
         _record(args, manifest, "filter-agreement", params=params, quality=quality, status="ok")
 
 
+_COLD_SCRIPT = """
+import sys, time
+t0 = time.perf_counter()
+import numpy as np
+from emeans_langchain import _backend
+x = np.random.default_rng(0).standard_normal((int(sys.argv[2]), 384)).astype(np.float32)
+x /= np.linalg.norm(x, axis=1, keepdims=True)
+t1 = time.perf_counter()
+_backend.fit(x, int(sys.argv[3]), spherical=True, seed=1, device=sys.argv[1])
+t2 = time.perf_counter()
+_backend.fit(x, int(sys.argv[3]), spherical=True, seed=1, device=sys.argv[1])
+t3 = time.perf_counter()
+print((t2 - t1) * 1e3, (t3 - t2) * 1e3)
+"""
+
+
+def run_backend(args: argparse.Namespace, manifest: dict[str, Any]) -> None:
+    """e-means fit time against ``n * k`` on the CPU and the GPU (the ``device="auto"`` threshold),
+    the first-call cost in a fresh process, and single-threaded against OpenMP CPU fits on small
+    inputs (``SINGLE_THREAD_MAX_WORK``)."""
+    import math
+    import statistics
+    import subprocess
+
+    devices = ["cpu", "cuda"] if args.device == "cuda" else ["cpu"]
+    rng = np.random.default_rng(args.seed)
+    for d in (384, 1024):
+        for n in (100, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000):
+            k = max(2, round(math.sqrt(n)))
+            x = rng.standard_normal((n, d)).astype(np.float32)
+            x /= np.linalg.norm(x, axis=1, keepdims=True)
+            for device in devices:
+                params = {"n": n, "d": d, "k": k, "n_times_k": n * k, "device": device, "precision": "fp32"}
+                params.update({"init": "auto", "nepochs": "auto", "seed": 1, "note": "warm process; fit only"})
+                try:
+                    _, measured = harness.measure(
+                        lambda x=x, k=k, device=device: _backend.fit(x, k, spherical=True, seed=1, device=device),
+                        device=device,
+                        warmup=1,
+                        repeats=max(args.repeats, 7) if n <= 10000 else args.repeats,
+                    )
+                    _record(args, manifest, "backend-fit", params=params, status="ok", **measured)
+                except Exception as error:
+                    _record(args, manifest, "backend-fit", params=params, status="error", error=_err(error))
+
+    for device in devices:  # first fit in a fresh process: imports, backend and GPU start-up
+        n, k = 1000, 32
+        params = {"n": n, "d": 384, "k": k, "device": device, "precision": "fp32", "runs": 5}
+        params["note"] = "fresh interpreter per run; first and second fit after importing emeans_langchain"
+        try:
+            firsts, seconds = [], []
+            for _ in range(5):
+                out = subprocess.run(
+                    [sys.executable, "-c", _COLD_SCRIPT, device, str(n), str(k)],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                first, second = (float(v) for v in out.stdout.split()[-2:])
+                firsts.append(first)
+                seconds.append(second)
+            quality = {
+                "first_fit_ms_median": statistics.median(firsts),
+                "second_fit_ms_median": statistics.median(seconds),
+                "first_fit_ms": firsts,
+                "second_fit_ms": seconds,
+            }
+            _record(args, manifest, "backend-cold", params=params, quality=quality, status="ok")
+        except Exception as error:
+            _record(args, manifest, "backend-cold", params=params, status="error", error=_err(error))
+
+    for n in (20, 50, 100, 200):  # small CPU fits: single-threaded (default) against OpenMP
+        k = max(2, round(math.sqrt(n)))
+        x = rng.standard_normal((n, 384)).astype(np.float32)
+        x /= np.linalg.norm(x, axis=1, keepdims=True)
+        for mode in ("single-thread (default)", "openmp"):
+            params = {"n": n, "d": 384, "k": k, "device": "cpu", "precision": "fp32", "threads": mode}
+            saved = _backend.SINGLE_THREAD_MAX_WORK
+            try:
+                if mode == "openmp":
+                    _backend.SINGLE_THREAD_MAX_WORK = -1.0
+                _, measured = harness.measure(
+                    lambda x=x, k=k: _backend.fit(x, k, spherical=True, seed=1, device="cpu"),
+                    device="cpu",
+                    warmup=3,
+                    repeats=max(args.repeats, 21),
+                )
+                _record(args, manifest, "backend-threads", params=params, status="ok", **measured)
+            except Exception as error:
+                _record(args, manifest, "backend-threads", params=params, status="error", error=_err(error))
+            finally:
+                _backend.SINGLE_THREAD_MAX_WORK = saved
+
+
 def _err(error: BaseException) -> dict[str, str]:
     return {"type": type(error).__name__, "message": str(error)[:500], "trace": traceback.format_exc()[-1500:]}
 
@@ -444,6 +538,7 @@ def main(argv: list[str] | None = None) -> int:
         "dedup-real": run_dedup_real,
         "rerank": run_rerank,
         "filter": run_filter,
+        "backend": run_backend,
     }
     failed = 0
     for workload in workloads:

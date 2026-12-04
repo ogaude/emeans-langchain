@@ -1,4 +1,4 @@
-"""Leader-rule near-duplicate detection over clustered unit vectors (pure NumPy, FP32).
+"""Leader-rule near-duplicate detection over clustered unit vectors (NumPy, FP32; optional torch GPU products).
 
 Rows are visited in keep order. A row is dropped when its best cosine similarity to an
 earlier kept row (or to a reference row, which counts as earlier than every input row) in
@@ -103,8 +103,8 @@ def leader_dedup(
         block: Rows processed together. Peak extra memory is a few times ``block * tile`` floats,
             however many pairs pass the threshold; a GPU uses blocks of at least 4096 rows.
         tile: Kept rows compared per matrix product.
-        device: ``"gpu"`` computes the candidate similarities of the multi-probe check on the GPU
-            (FP32, torch); the CPU is used otherwise, and if the GPU fails.
+        device: ``"gpu"`` computes the candidate similarities on the GPU (FP32, torch; any probe
+            count); the CPU is used otherwise, and if the GPU fails.
     """
     n, d = x.shape
     absorber = np.full(n, KEPT, dtype=np.int64)

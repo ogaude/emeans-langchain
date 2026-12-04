@@ -20,7 +20,7 @@ All notable changes to this project are documented here. The format follows
   `find_duplicates_vectors()`, incremental ingestion against `ReferenceVectors` or a LangChain
   `VectorStore`, re-splitting of oversized clusters and memory-bounded similarity blocks.
 - Backends: CPU e-means from faiss-cpu (default), GPU through `emeans-rocm` (`[rocm]`) or stock
-  faiss e-means with torch (`[gpu]`); `device`, `precision`, `init`, `nepochs`, `deterministic`.
+  faiss e-means with torch (`[gpu]`); `device`, `precision`, `init`, `nepochs`, and `deterministic` (clustering filter and dedup).
 - `python -m emeans_langchain.env`: sanitised platform manifest for bug reports and benchmarks.
 - `device="auto"` moves to the GPU at `n * k >= 1e6` (`gpu_threshold`), from GPU measurements
   on an RX 9060 XT; retrieval-sized inputs stay on the CPU.

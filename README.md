@@ -27,7 +27,7 @@ different k-means. A GPU is optional:
 ```bash
 # AMD GPU (ROCm): install a ROCm build of torch first, then the emeans-rocm port.
 # Example for an RX 9000 card (gfx1200) on ROCm 10.1; see the emeans-rocm README for other targets.
-pip install --index-url https://stable.repo.amd.com/rocm/whl-next/ "torch[device-gfx1200]==2.14.0+rocm10.1.0"
+pip install --extra-index-url https://stable.repo.amd.com/rocm/whl-next/ "torch[device-gfx1200]==2.14.0+rocm10.1.0"
 pip install "emeans-langchain[rocm]"
 
 # NVIDIA GPU: install a CUDA build of torch, then
@@ -41,7 +41,7 @@ wrong one.
 **Supported GPUs**: AMD through ROCm, as covered by emeans-rocm (RX 9000 / gfx120x tested by
 emeans-rocm; other targets compile-checked there). NVIDIA through CUDA uses upstream faiss
 e-means, which supports it, but **this package has not been tested on an NVIDIA GPU**. The GPU
-tests and the GPU columns in [BENCHMARKS.md](BENCHMARKS.md) were run on an AMD Radeon RX 9060 XT
+tests and the GPU columns in [BENCHMARKS.md](https://github.com/ogaude/emeans-langchain/blob/main/BENCHMARKS.md) were run on an AMD Radeon RX 9060 XT
 (gfx1200) with torch 2.14 for ROCm 10.1 and emeans-rocm 0.2.11; GPU tests skip themselves when
 torch sees no GPU.
 
@@ -65,6 +65,9 @@ there are fewer documents than clusters. Documented differences:
 - embeddings are L2-normalised before clustering (`normalize=True`); pass `normalize=False`
   to cluster raw vectors by Euclidean distance like the original;
 - returned documents get `metadata["emeans_cluster_id"]` (opt out with `add_metadata=False`);
+- the original returns stateful documents that carry their embedding for the next filter in a
+  `DocumentCompressorPipeline`; this one returns plain `Document` copies (stateful inputs stay
+  stateful);
 - e-means and scikit-learn's `KMeans` are different algorithms. On well-separated clusters the
   tests get the same documents as the original. On overlapping clusters the partitions differ
   legitimately (measured on 30 seeds of 8 noisy clusters × 25 points: mean ARI between the two
@@ -97,7 +100,7 @@ The retrieved documents are split into `top_n` clusters (`num_clusters`), each c
 contributes its document most similar to the query (`docs_per_cluster=1`), and the result is
 ordered by cosine similarity to the query. Each document gets `emeans_cluster_id` and
 `emeans_query_similarity` metadata. Retrieval sizes are small, so this runs on the CPU (about
-6 to 20 ms per query for 20 to 100 documents on my laptop CPU; see BENCHMARKS.md).
+6 to 20 ms per query for 20 to 100 documents on a 10-core desktop CPU; see [BENCHMARKS.md](https://github.com/ogaude/emeans-langchain/blob/main/BENCHMARKS.md)).
 
 `ContextualCompressionRetriever` now lives in `langchain-classic`; this package only depends
 on `langchain-core`.
@@ -113,11 +116,14 @@ unique_chunks = dedup.transform_documents(chunks)
 # Audit before dropping anything:
 report = dedup.find_duplicates(chunks)
 for drop in report.drops:
-    print(drop.index, "duplicates", drop.kept_index or drop.reference_id, round(drop.score, 3))
+    leader = drop.kept_index if drop.kept_index is not None else drop.reference_id
+    print(drop.index, "duplicates", leader, round(drop.score, 3))
 
 # Incremental ingestion: also compare with what is already indexed.
 dedup = EMeansDedupTransformer(embeddings=embeddings, reference=vector_store)  # any LangChain VectorStore
-dedup = EMeansDedupTransformer(reference=ReferenceVectors(vectors=indexed_matrix, ids=indexed_ids))
+dedup = EMeansDedupTransformer(
+    embeddings=embeddings, reference=ReferenceVectors(vectors=indexed_matrix, ids=indexed_ids)
+)
 ```
 
 How it works: e-means splits the batch into `round(sqrt(n))` clusters (blocking). Each chunk is
@@ -125,12 +131,13 @@ compared, in FP32 cosine similarity, with the chunks already kept in its own clu
 `neighbor_clusters=2` nearest other clusters; at or above `threshold` it is dropped and the kept
 chunk records it in `metadata["emeans_duplicates"]` (index, id, source, score). Every drop is a
 verified pair above the threshold; a duplicate whose partner falls in a cluster that is not
-searched is kept, never the other way round. Batches of at most `max_cluster_size` (4,096)
-chunks are compared exactly, without clustering.
+searched is kept, never the other way round. With `num_clusters=None` (default), batches of at
+most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
 
 - `keep="first" | "longest"` chooses the survivor of a duplicate group.
-- `mode="report"` returns every chunk unchanged except for `emeans_duplicate_of` metadata on
-  proposed drops; `find_duplicates()` returns a `DedupReport` with scores.
+- `mode="report"` drops nothing: proposed drops get `emeans_duplicate_of` metadata, their
+  keepers `emeans_duplicates` (and every chunk `emeans_cluster_id` when clustering ran);
+  `find_duplicates()` returns a `DedupReport` with scores.
 - Clusters larger than `max_cluster_size` are split again with e-means; all similarities are
   computed in bounded blocks, never as an N×N matrix.
 - `find_duplicates_vectors(matrix)` deduplicates a precomputed matrix without `Document` objects.
@@ -140,7 +147,7 @@ chunks are compared exactly, without clustering.
   makes one store query per chunk. `ReferenceVectors` is checked in memory with the same blocking.
 - The threshold depends on the embedding model: 0.92 is a starting point, check it with
   `mode="report"` on your data. On overlapping book chunks embedded with bge-small
-  (BENCHMARKS.md), 0.92 found 66% of the chunks sharing at least 80% of their text with an
+  ([BENCHMARKS.md](https://github.com/ogaude/emeans-langchain/blob/main/BENCHMARKS.md)), 0.92 found 66% of the chunks sharing at least 80% of their text with an
   earlier one, with 98% of drops sharing at least half their text; 0.95 found 32%.
 - Blocking is for large batches. On that 20k-chunk corpus, exact comparison
   (`num_clusters=1, max_cluster_size=10**9`) took 0.6 s against 1.5 s for blocking on the CPU,
@@ -187,8 +194,8 @@ chunks are compared exactly, without clustering.
   every duplicate decision is an FP32 cosine similarity.
 - `normalize=True` (default) L2-normalises vectors and runs e-means in spherical mode, so
   Euclidean k-means distances rank documents the same way as cosine similarity. With
-  `normalize=False`, clustering uses raw Euclidean distances (vector length matters; all-zero
-  vectors are then allowed). Dedup scores are cosine similarities in both cases.
+  `normalize=False`, clustering uses raw Euclidean distances (vector length matters; the
+  clustering filter then allows all-zero vectors). Dedup scores are cosine similarities in both cases.
 - `init="auto"` seeds with k-means++ when `n × k <= 1e7` and uses e-means' seeded sample
   otherwise; `nepochs=None` means 20 epochs for those small problems and 5 otherwise. e-means'
   batch laws pick very small batches on tiny inputs; without these two settings it found
@@ -198,7 +205,7 @@ chunks are compared exactly, without clustering.
 - **Determinism**: on the CPU, the same seed and input give bit-identical output (tested).
   On a GPU, emeans-rocm reports bit-identical repeats on an RX 9060 XT for the default Triton
   paths with revival on, but not on every path (PyTorch fallback, some dimensions). Pass
-  `deterministic=True` to request PyTorch deterministic algorithms while training (process-wide
+  `deterministic=True` (clustering filter and dedup) to request PyTorch deterministic algorithms while training (process-wide
   while it runs). GPU tests compare with tolerances (ARI), not exact equality. GPU results are
   not expected to match CPU results bit for bit.
 
@@ -207,12 +214,12 @@ chunks are compared exactly, without clustering.
 | Input | Behaviour |
 |---|---|
 | Empty list | Empty list, no embedding call |
-| One document | Returned as is (filter: needs `num_clusters=1`, like the original) |
-| Fewer documents than `num_clusters` | Filter: `ValueError` like `EmbeddingsClusteringFilter`. Compressor and dedup: `k` clamped with a warning |
-| All-zero vector | `ValueError` naming the document index (it has no direction); allowed with `normalize=False` in the filter and compressor clustering |
+| One document | Dedup: returned as is. Filter (needs `num_clusters=1`, like the original) and compressor: returned with their `emeans_` metadata |
+| Fewer documents than `num_clusters` | Filter: `ValueError` like `EmbeddingsClusteringFilter`. Compressor and dedup: `k` clamped (with a warning when `num_clusters` was set) |
+| All-zero vector | `ValueError` naming the document index (it has no direction); allowed by the clustering filter with `normalize=False` |
 | NaN / infinite values | `ValueError` naming the document index |
 | Mixed embedding dimensions | `ValueError` |
-| Exact duplicates | Filter / compressor: clustered together; dedup: dropped with score 1.0 |
+| Exact duplicates | Filter / compressor: clustered together; dedup: dropped with a score of 1.0 (up to FP32 rounding) |
 
 Metadata keys written by this package all start with `emeans_`. Existing keys are never
 overwritten (a warning is logged once), inputs are never mutated, and `add_metadata=False`
@@ -230,7 +237,7 @@ use, once per process, under a lock.
 
 ## Benchmarks
 
-See [BENCHMARKS.md](BENCHMARKS.md): dedup on synthetic (100k / 1M vectors, d = 384 / 768 / 1024)
+See [BENCHMARKS.md](https://github.com/ogaude/emeans-langchain/blob/main/BENCHMARKS.md): dedup on synthetic (100k / 1M vectors, d = 384 / 768 / 1024)
 and real data (overlapping chunks of public-domain books), reranker latency, and a comparison
 with `EmbeddingsClusteringFilter`, each with its platform manifest. GPU columns are filled from
 runs on a real GPU only.
@@ -249,5 +256,5 @@ allowlist (thread counts, visible devices, HIP/ROCm settings).
 ## License
 
 MIT. `select_closest` in `clustering_filter.py` is adapted from langchain-community (MIT); see
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). e-means comes from faiss (MIT, Meta Platforms)
+[THIRD_PARTY_NOTICES.md](https://github.com/ogaude/emeans-langchain/blob/main/THIRD_PARTY_NOTICES.md). e-means comes from faiss (MIT, Meta Platforms)
 and emeans-rocm (MIT).

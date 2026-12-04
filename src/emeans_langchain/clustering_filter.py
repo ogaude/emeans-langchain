@@ -60,6 +60,8 @@ class EMeansClusteringFilter(BaseDocumentTransformer, BaseModel):
     * embeddings are L2-normalised before clustering by default (``normalize=True``); set
       ``normalize=False`` for the original's Euclidean clustering of raw vectors;
     * each returned document gets ``metadata["emeans_cluster_id"]`` unless ``add_metadata=False``;
+    * the original returns stateful documents carrying their embedding; this one returns plain
+      ``Document`` copies (stateful inputs stay stateful);
     * returned documents are copies only when metadata is added; inputs are never mutated.
 
     Example:
