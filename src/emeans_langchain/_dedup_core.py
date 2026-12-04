@@ -113,10 +113,7 @@ def leader_dedup(
     cut = np.float32(threshold - TOL)
     kept: dict[int, _Kept] = {}
     _seed_reference(kept, d, ref_x, ref_labels)
-    if probes.shape[1] == 1:
-        _by_cluster(x, order, probes[:, 0], cut, kept, absorber, score, block, tile)
-    else:
-        _by_row(x, order, probes, cut, kept, absorber, score, device=device)
+    _by_row(x, order, probes, cut, kept, absorber, score, block=block, tile=tile, device=device)
     np.clip(score, -1.0, 1.0, out=score)
     return absorber, score
 
@@ -132,7 +129,8 @@ def _by_cluster(
     block: int,
     tile: int,
 ) -> None:
-    """One probe per row: clusters are independent, so process each one with blocked products."""
+    """One probe per row, cluster by cluster with blocked products and a row loop inside each block
+    (reference for ``_by_row`` with a single probe; slower)."""
     d = x.shape[1]
     labels = own[order]
     grouped = np.argsort(labels, kind="stable")  # keep order preserved inside each cluster
@@ -192,7 +190,7 @@ def _by_row(
     top: int = 8,
     device: str = "cpu",
 ) -> None:
-    """Several probes per row: the leader rule in two passes.
+    """The leader rule in two passes (one or several probes per row).
 
     1. Candidates, with matrix products. For every cluster ``c``, the rows probing ``c`` are compared
        with the rows filed in ``c`` (its reference rows, then its input rows in keep order). A pair

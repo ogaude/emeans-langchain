@@ -208,3 +208,42 @@ def test_gpu_failure_falls_back_to_cpu(monkeypatch: pytest.MonkeyPatch, caplog: 
         got = _run(core._by_row, x, order, probes, 0.9, device="gpu")
     assert "GPU duplicate check failed (HIP out of memory); using the CPU" in caplog.text
     _assert_same(x, None, got, _run(core._by_row_loop, x, order, probes, 0.9), ties=False)
+
+
+# ---------------------------------------------------------------- single probe (neighbor_clusters=0, exact mode)
+
+
+def _by_cluster_ref(x, order, probes, cut, kept, absorber, score, block=64, tile=100):  # type: ignore[no-untyped-def]
+    core._by_cluster(x, order, probes[:, 0], cut, kept, absorber, score, block, tile)
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("k", [1, 12])
+def test_single_probe_matches_block_path_and_row_loop(device: str, k: int) -> None:
+    """k=1 is exact mode (one cluster); k=12 is neighbor_clusters=0."""
+    x, _ = near_duplicates(1200, 0.3, dim=20, noise=0.25, seed=11)
+    probes = _clustered_probes(x, k, 1, 11)
+    order = np.random.default_rng(11).permutation(len(x))
+    ref_x = x[:40] + 0.01
+    ref_x /= np.linalg.norm(ref_x, axis=1, keepdims=True)
+    ref_labels = _clustered_probes(ref_x, k, 1, 11)[:, 0]
+    loop = _run(core._by_row_loop, x, order, probes, 0.92, ref_x, ref_labels)
+    blocks = _run(_by_cluster_ref, x, order, probes, 0.92, ref_x, ref_labels)
+    # The former block path drops the same rows, but it took the first block's leader above the
+    # threshold instead of the most similar kept row, so a few leaders and scores differ.
+    assert np.array_equal(blocks[0] == core.KEPT, loop[0] == core.KEPT)
+    for top, tile in ((8, 8192), (1, 70)):
+        got = _run(core._by_row, x, order, probes, 0.92, ref_x, ref_labels, top=top, tile=tile, block=50, device=device)
+        _assert_same(x, ref_x, got, loop, ties=False)
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+def test_single_probe_identical_pile(device: str) -> None:
+    """Thousands of identical rows in one cluster: every copy is absorbed by the first one."""
+    v = np.ones((1, 8), dtype=np.float32) / np.sqrt(8)
+    x = np.vstack([np.repeat(v, 3000, axis=0), np.eye(8, dtype=np.float32)])
+    probes = np.zeros((len(x), 1), dtype=np.int64)
+    absorber, _ = core.leader_dedup(x, np.arange(len(x)), probes, 0.95, device=device)
+    assert (absorber[1:3000] == 0).all()
+    assert (absorber[3000:] == core.KEPT).all()
+    assert absorber[0] == core.KEPT
