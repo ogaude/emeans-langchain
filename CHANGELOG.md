@@ -22,6 +22,8 @@ All notable changes to this project are documented here. The format follows
 - Backends: CPU e-means from faiss-cpu (default), GPU through `emeans-rocm` (`[rocm]`) or stock
   faiss e-means with torch (`[gpu]`); `device`, `precision`, `init`, `nepochs`, `deterministic`.
 - `python -m emeans_langchain.env`: sanitised platform manifest for bug reports and benchmarks.
+- `device="auto"` moves to the GPU at `n * k >= 1e6` (`gpu_threshold`), from GPU measurements
+  on an RX 9060 XT; retrieval-sized inputs stay on the CPU.
 - Benchmark scripts (`benchmarks/`) with JSONL results and a generated `BENCHMARKS.md`.
 
 [Unreleased]: https://github.com/ogaude/emeans-langchain/compare/v0.1.0...HEAD

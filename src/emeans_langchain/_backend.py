@@ -47,8 +47,12 @@ milliseconds per call, which dominates small (retrieval-sized) problems. Measure
 SMALL_NEPOCHS = 20.0
 """Epochs used by ``nepochs=None`` when ``n * k <= KMEANS_PP_MAX_WORK``."""
 
-DEFAULT_GPU_THRESHOLD = 1e10
-"""With ``device="auto"``, a GPU is used only when ``n * k`` reaches this value."""
+DEFAULT_GPU_THRESHOLD = 1e6
+"""With ``device="auto"``, a GPU is used only when ``n * k`` reaches this value. Measured on an
+RX 9060 XT against a 10-core CPU: a warm GPU breaks even near ``n * k = 1e4`` (it is about 3x
+slower at retrieval sizes, ``n * k <= 1e3``) and is 7-9x faster at 1e6, 20-37x from 1e7 up. The
+first GPU call in a process adds about 1.7 s (torch import, HIP start-up), which 1e6 pays back
+within a few calls; retrieval-sized inputs stay on the CPU."""
 
 _lock = threading.RLock()
 _deterministic_lock = threading.Lock()

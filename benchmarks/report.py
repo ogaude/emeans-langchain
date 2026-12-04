@@ -79,8 +79,7 @@ def _platform(manifest: dict[str, Any]) -> str:
     pkgs = manifest.get("packages", {})
     blas = (manifest.get("blas") or {}).get("blas")
     gpu_text = (
-        f"{gpu.get('name')} ({gpu.get('vram_gib')} GiB, {gpu.get('gfx_target') or ''}, "
-        f"ROCm {gpu.get('rocm_version') or gpu.get('torch_hip') or '-'} / CUDA {gpu.get('torch_cuda') or '-'})"
+        f"{gpu.get('name')} ({gpu.get('vram_gib')} GiB, {gpu.get('gfx_target') or ''}, {_gpu_stack(gpu)})"
         if gpu.get("available")
         else "none used"
     )
@@ -117,18 +116,29 @@ def _platforms(records: list[dict[str, Any]]) -> list[str]:
     return [f"- {text}" for text in dict.fromkeys(seen.values())]
 
 
+def _gpu_stack(gpu: dict[str, Any]) -> str:
+    if gpu.get("torch_hip"):
+        system = gpu.get("rocm_version")
+        return f"torch HIP {gpu['torch_hip']}" + (f", system ROCm {system}" if system else "")
+    return f"CUDA {gpu.get('torch_cuda') or '-'}"
+
+
 def _verdict(fp32: dict[str, Any] | None, low: dict[str, Any] | None) -> str:
+    """Judge a reduced-precision run on what dedup needs: the same recall and precision as FP32 and
+    a fit of the same quality (inertia). ARI is shown but not used: synthetic unit Gaussians have no
+    cluster structure, so two equally good fits (even GPU FP32 against CPU FP32) disagree on labels."""
     if low is None or fp32 is None or low.get("status") != "ok" or fp32.get("status") != "ok":
         return NOT_RUN
     q, ref = low.get("quality", {}), fp32.get("quality", {})
-    ari = q.get("ari_vs_fp32_cpu")
+    inertia = q.get("inertia_rel_delta_vs_fp32_cpu")
     recall_drop = (ref.get("recall") or 0) - (q.get("recall") or 0)
     precision_drop = (ref.get("precision") or 0) - (q.get("precision") or 0)
-    if ari is None:
+    if inertia is None:
         return "no precision metrics recorded"
-    if ari >= 0.9 and recall_drop <= 0.01 and precision_drop <= 0.001:
-        return f"safe here (ARI {ari:.3f}, recall {_pct(q.get('recall'))})"
-    return f"not safe here (ARI {ari:.3f}, recall {_pct(q.get('recall'))} vs {_pct(ref.get('recall'))})"
+    detail = f"recall {_pct(q.get('recall'))} vs {_pct(ref.get('recall'))}, inertia {inertia:+.2%}"
+    if recall_drop <= 0.01 and precision_drop <= 0.001 and abs(inertia) <= 0.01:
+        return f"safe here ({detail})"
+    return f"not safe here ({detail})"
 
 
 def dedup_synth(records: list[dict[str, Any]]) -> list[str]:
@@ -170,7 +180,14 @@ def dedup_synth(records: list[dict[str, Any]]) -> list[str]:
                     f"{vram_text} | {_pct(q.get('precision'))} | {_pct(q.get('recall'))} | "
                     f"{q.get('num_clusters')} | {ari_text} |"
                 )
-    out += ["", "Verdict per reduced precision (GPU, against the FP32 CPU fit and FP32 recall):", ""]
+    out += [
+        "",
+        "Verdict per reduced precision (GPU; safe = recall within 1 point and precision within 0.1 point "
+        "of GPU FP32, inertia within 1% of the FP32 CPU fit). ARI is near 0 for every GPU run, FP32 "
+        "included: these random vectors have no cluster structure, so equally good fits label points "
+        "differently.",
+        "",
+    ]
     out += ["| n | d | bf16 | fp16 |", "|---|---|---|---|"]
     for n in SYNTH_SIZES:
         for d in SYNTH_DIMS:

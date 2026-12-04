@@ -91,6 +91,15 @@ def test_auto_uses_cpu_below_threshold(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _backend.resolve_device("auto", 10**6, 10**4, 1e10) == "gpu"
 
 
+def test_default_threshold_keeps_retrieval_sizes_on_cpu(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_backend, "gpu_available", lambda: True)
+    threshold = _backend.DEFAULT_GPU_THRESHOLD
+    # A rerank of 100 candidates into 10 clusters stays on the CPU, where it is faster.
+    assert _backend.resolve_device("auto", 100, 10, threshold) == "cpu"
+    # 10k documents blocked into sqrt(n) = 100 clusters reach the GPU.
+    assert _backend.resolve_device("auto", 10_000, 100, threshold) == "gpu"
+
+
 def test_auto_falls_back_to_cpu_when_gpu_fit_fails(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

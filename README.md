@@ -40,10 +40,10 @@ wrong one.
 
 **Supported GPUs**: AMD through ROCm, as covered by emeans-rocm (RX 9000 / gfx120x tested by
 emeans-rocm; other targets compile-checked there). NVIDIA through CUDA uses upstream faiss
-e-means, which supports it, but **this package has not been tested on an NVIDIA GPU**. I have
-not yet run this package's GPU code on any GPU myself either: GPU tests are marked and skipped
-without a GPU, and the GPU columns in [BENCHMARKS.md](BENCHMARKS.md) say "not run" until
-measured.
+e-means, which supports it, but **this package has not been tested on an NVIDIA GPU**. The GPU
+tests and the GPU columns in [BENCHMARKS.md](BENCHMARKS.md) were run on an AMD Radeon RX 9060 XT
+(gfx1200) with torch 2.14 for ROCm 10.1 and emeans-rocm 0.2.11; GPU tests skip themselves when
+torch sees no GPU.
 
 ## Examples
 
@@ -143,10 +143,13 @@ chunks are compared exactly, without clustering.
   (BENCHMARKS.md), 0.92 found 66% of the chunks sharing at least 80% of their text with an
   earlier one, with 98% of drops sharing at least half their text; 0.95 found 32%.
 - Blocking is for large batches. On that 20k-chunk corpus, exact comparison
-  (`num_clusters=1, max_cluster_size=10**9`) took 0.6 s against 1.6 s for blocking, and recalled
-  more (66% against 62%). On 100k synthetic vectors, blocking took 4.7 s with 99% recall. On 1M
-  vectors it took 101 to 244 s on a 10-core CPU, of which e-means training was 26 to 65 s. The
-  rest is the per-row duplicate check, which runs on the CPU even when e-means uses a GPU.
+  (`num_clusters=1, max_cluster_size=10**9`) took 0.6 s against 1.6 s for blocking on the CPU,
+  and recalled more (66% against 62%). With e-means on an RX 9060 XT, blocking took 0.3 to 0.5 s
+  (e-means about 45 ms against 1.2 s on the CPU) with about the same recall. On 100k synthetic vectors,
+  blocking took 4.7 s on the CPU and 2.6 s with the GPU, with 99% recall. On 1M vectors it took
+  101 to 244 s on a 10-core CPU and 65 to 112 s with the GPU; e-means training was 26 to 65 s on
+  the CPU and 0.7 to 1.8 s on the GPU (0.14 to 0.5 s in bf16/fp16, same recall). The rest is the
+  per-row duplicate check, which runs on the CPU even when e-means uses a GPU.
 
 ## Backends, precision and determinism
 
@@ -159,8 +162,11 @@ chunks are compared exactly, without clustering.
 | Bit-identical repeats (same seed) | yes, tested | not guaranteed by default; see below | not guaranteed |
 
 - `device="auto"` (default) uses a GPU only when one is visible to torch **and**
-  `n × k >= gpu_threshold` (1e10, the same default as emeans-haystack). Retrieval-sized inputs
-  always stay on the CPU. `device="cpu"` or `device="cuda"` forces a backend; `"cuda"` also
+  `n × k >= gpu_threshold` (default 1e6: about 10k documents in `sqrt(n)` clusters). Retrieval-
+  sized inputs stay on the CPU, where they are faster: on an RX 9060 XT a warm GPU only breaks
+  even near `n × k = 1e4`, is 7-9× faster at 1e6 and 20-37× from 1e7 up. The first GPU call in a
+  process adds about 1.7 s (torch import, HIP start-up); raise `gpu_threshold` for one-off
+  scripts on mid-sized batches, or pass `device="cpu"`. `device="cpu"` or `device="cuda"` forces a backend; `"cuda"` also
   means AMD GPUs under ROCm, as in torch. The active backend is logged once (logger
   `emeans_langchain`). If a GPU fit fails under `"auto"`, the CPU runs it instead with a warning.
 - `precision` only affects GPU training. Cluster labels always come from an FP32 assignment, and
