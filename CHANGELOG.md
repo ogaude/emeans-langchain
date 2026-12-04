@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-Planned as 0.1.2.
+## [0.1.2] - 2026-12-04
 
 ### Changed
 
@@ -74,5 +74,6 @@ and its section in `BENCHMARKS.md`) and is otherwise the same code.
 - Benchmark scripts (`benchmarks/`) with JSONL results and a generated `BENCHMARKS.md`, including
   the partition quality of the small-input `init` / `nepochs` defaults.
 
-[Unreleased]: https://github.com/ogaude/emeans-langchain/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/ogaude/emeans-langchain/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/ogaude/emeans-langchain/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/ogaude/emeans-langchain/releases/tag/v0.1.1
