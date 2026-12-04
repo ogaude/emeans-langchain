@@ -70,9 +70,9 @@ there are fewer documents than clusters. Documented differences:
   stateful);
 - e-means and scikit-learn's `KMeans` are different algorithms. On well-separated clusters the
   tests get the same documents as the original. On overlapping clusters the partitions differ
-  legitimately (measured on 30 seeds of 8 noisy clusters × 25 points: mean ARI between the two
-  0.97 at low overlap, 0.89 at medium, 0.64 at high; ARI against the true clusters 0.98 / 0.91 /
-  0.63 for e-means and 0.99 / 0.85 / 0.55 for scikit-learn).
+  legitimately. On the noisy clusters of [BENCHMARKS.md](https://github.com/ogaude/emeans-langchain/blob/main/BENCHMARKS.md) the two agree fully
+  at 100 and 1,000 points (ARI 1.0); at 10,000 points in 50 clusters the ARI between them is
+  0.91, and against the true clusters 0.97 for e-means and 0.93 for scikit-learn.
 
 It also reads vectors that are already known (from a vector store's `metadata["embedding"]`,
 from the stateful documents of `EmbeddingsRedundantFilter`, or from an `EmbeddingCache`)
@@ -150,9 +150,10 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
   ([BENCHMARKS.md](https://github.com/ogaude/emeans-langchain/blob/main/BENCHMARKS.md)), 0.92 found 66% of the chunks sharing at least 80% of their text with an
   earlier one, with 98% of drops sharing at least half their text; 0.95 found 32%.
 - Blocking is for large batches. On that 20k-chunk corpus, exact comparison
-  (`num_clusters=1, max_cluster_size=10**9`) took 0.6 s against 1.5 s for blocking on the CPU,
-  and recalled more (66% against 62%). With e-means on an RX 9060 XT, blocking took 0.35 to
-  0.40 s (e-means about 45 ms against 1.2 s on the CPU) with about the same recall. On 100k
+  (`num_clusters=1, max_cluster_size=10**9`) took 0.6 s against 1.5 to 1.6 s for blocking on the
+  CPU, and recalled more (66% against 62% with 1 neighbour and 64% with 2). With e-means on an
+  RX 9060 XT, blocking took 0.35 to 0.38 s (e-means 43 to 56 ms against 1.2 s on the CPU) with
+  about the same recall. On 100k
   synthetic vectors, blocking took 2.4 to 5.7 s on a 10-core CPU and 0.46 to 0.84 s with the GPU,
   with 99% recall. On 1M vectors it took 41 to 100 s on the CPU, of which e-means training was 27
   to 67 s, and 3.9 to 9 s with the GPU (e-means 0.7 to 1.8 s in fp32, 0.15 to 0.5 s in bf16/fp16,
@@ -184,9 +185,10 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
 
 - `device="auto"` (default) uses a GPU only when one is visible to torch **and**
   `n × k >= gpu_threshold` (default 1e6: about 10k documents in `sqrt(n)` clusters). Retrieval-
-  sized inputs stay on the CPU, where they are faster: on an RX 9060 XT a warm GPU only breaks
-  even near `n × k = 1e4`, is 7-9× faster at 1e6 and 20-37× from 1e7 up. The first GPU call in a
-  process adds about 1.7 s (torch import, HIP start-up); raise `gpu_threshold` for one-off
+  sized inputs stay on the CPU, where they are faster: on an RX 9060 XT, e-means training in a
+  warm process is 2 to 4× slower on the GPU at `n × k = 1e3`, breaks even near 1e4, is 6 to 7×
+  faster at 1e6 and 19 to 28× faster from 1e7 up. The first GPU fit in a process takes about
+  1.7 s (torch import, HIP start-up; 76 ms on the CPU); raise `gpu_threshold` for one-off
   scripts on mid-sized batches, or pass `device="cpu"`. `device="cpu"` or `device="cuda"` forces a backend; `"cuda"` also
   means AMD GPUs under ROCm, as in torch. The active backend is logged once (logger
   `emeans_langchain`). If a GPU fit fails under `"auto"`, the CPU runs it instead with a warning.
@@ -201,7 +203,8 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
   batch laws pick very small batches on tiny inputs; without these two settings it found
   noticeably worse partitions on retrieval-sized inputs in my tests.
 - Small CPU fits (`n × k × d <= 2e8`) run faiss single-threaded, scoped to the calling thread:
-  OpenMP start-up cost dominated them (130 ms against 7 ms for 50 documents).
+  OpenMP start-up cost dominated them (119 ms against 7.5 ms for 50 documents; the backend section
+  of BENCHMARKS.md).
 - **Determinism**: on the CPU, the same seed and input give bit-identical output (tested).
   On a GPU, emeans-rocm reports bit-identical repeats on an RX 9060 XT for the default Triton
   paths with revival on, but not on every path (PyTorch fallback, some dimensions). Pass

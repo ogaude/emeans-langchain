@@ -353,6 +353,49 @@ def clustering_filter(records: list[dict[str, Any]]) -> list[str]:
     return out
 
 
+def backend(records: list[dict[str, Any]]) -> list[str]:
+    fits = [r for r in records if r.get("workload") == "backend-fit"]
+    cold = [r for r in records if r.get("workload") == "backend-cold"]
+    threads = [r for r in records if r.get("workload") == "backend-threads"]
+    out = [
+        "## Backend: CPU against GPU, first call, threads",
+        "",
+        "e-means fit alone (`_backend.fit`, fp32, spherical, `k = round(sqrt(n))`, default `init` and "
+        '`nepochs`), warm process. This is what the `device="auto"` threshold (`n * k >= 1e6`) is '
+        "chosen from.",
+        "",
+    ]
+    out += (_platforms(fits) or ["- no results yet"]) + [""]
+    out += ["| d | n | k | n*k | cpu | cuda | GPU speed-up |", "|---|---|---|---|---|---|---|"]
+    shapes = sorted({(r["params"]["d"], r["params"]["n"], r["params"]["k"]) for r in fits})
+    for d, n, k in shapes:
+        cpu = _latest(fits, d=d, n=n, device="cpu")
+        gpu = _latest(fits, d=d, n=n, device="cuda")
+        ratio = NOT_RUN
+        if cpu and gpu and cpu.get("status") == gpu.get("status") == "ok":
+            ratio = f"{cpu['timing']['end_to_end_ms']['median'] / gpu['timing']['end_to_end_ms']['median']:.2f}x"
+        out.append(f"| {d} | {n:,} | {k} | {n * k:.1e} | {_ms(cpu)} | {_ms(gpu)} | {ratio} |")
+    out += ["", "First fit in a fresh process (imports, backend and GPU start-up; median of 5 processes):", ""]
+    out += ["| device | n | k | first fit | second fit |", "|---|---|---|---|---|"]
+    for record in cold:
+        if record.get("status") != "ok":
+            continue
+        p, q = record["params"], record["quality"]
+        out.append(
+            f"| {p['device']} | {p['n']:,} | {p['k']} | {q['first_fit_ms_median']:.0f} ms | "
+            f"{q['second_fit_ms_median']:.1f} ms |"
+        )
+    out += ["", "CPU fits, d=384: single-threaded (the default when `n * k * d <= 2e8`) against OpenMP:", ""]
+    out += ["| n | k | n*k*d | single-thread | OpenMP |", "|---|---|---|---|---|"]
+    for n in sorted({r["params"]["n"] for r in threads}):
+        one = _latest(threads, n=n, threads="single-thread (default)")
+        omp = _latest(threads, n=n, threads="openmp")
+        k = (one or omp or {}).get("params", {}).get("k", "?")
+        work = f"{n * k * 384:.1e}" if isinstance(k, int) else "?"
+        out.append(f"| {n:,} | {k} | {work} | {_ms(one)} | {_ms(omp)} |")
+    return out
+
+
 def render(records: list[dict[str, Any]]) -> str:
     files = sorted({r["_file"] for r in records})
     lines = [
@@ -364,7 +407,7 @@ def render(records: list[dict[str, Any]]) -> str:
         "",
         METHODOLOGY,
     ]
-    for section in (dedup_synth, dedup_tradeoff, dedup_real, rerank, clustering_filter):
+    for section in (dedup_synth, dedup_tradeoff, dedup_real, rerank, clustering_filter, backend):
         lines += [*section(records), ""]
     lines += [
         "## Reproduce",
@@ -374,7 +417,7 @@ def render(records: list[dict[str, Any]]) -> str:
         "python benchmarks/run.py --alias <your-host-alias> --device cpu all",
         "# on a GPU machine (ROCm or CUDA torch installed):",
         "python benchmarks/run.py --alias <alias> --device cuda --precisions fp32,bf16,fp16 \\",
-        "    dedup-synth dedup-real rerank",
+        "    dedup-synth dedup-real rerank backend",
         "python benchmarks/report.py",
         "```",
         "",

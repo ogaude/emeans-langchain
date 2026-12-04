@@ -475,7 +475,8 @@ def run_backend(args: argparse.Namespace, manifest: dict[str, Any]) -> None:
         except Exception as error:
             _record(args, manifest, "backend-cold", params=params, status="error", error=_err(error))
 
-    for n in (20, 50, 100, 200):  # small CPU fits: single-threaded (default) against OpenMP
+    # CPU fits single-threaded against OpenMP, across the SINGLE_THREAD_MAX_WORK limit (2e8 = n*k*d)
+    for n in (20, 50, 100, 200, 1000, 2000, 5000, 10000, 20000):
         k = max(2, round(math.sqrt(n)))
         x = rng.standard_normal((n, 384)).astype(np.float32)
         x /= np.linalg.norm(x, axis=1, keepdims=True)
@@ -489,7 +490,7 @@ def run_backend(args: argparse.Namespace, manifest: dict[str, Any]) -> None:
                     lambda x=x, k=k: _backend.fit(x, k, spherical=True, seed=1, device="cpu"),
                     device="cpu",
                     warmup=3,
-                    repeats=max(args.repeats, 21),
+                    repeats=max(args.repeats, 21 if n <= 1000 else 5),
                 )
                 _record(args, manifest, "backend-threads", params=params, status="ok", **measured)
             except Exception as error:

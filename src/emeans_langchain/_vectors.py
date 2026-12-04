@@ -116,24 +116,43 @@ def as_matrix(vectors: Sequence[Any]) -> np.ndarray:
     if x.ndim != 2 or x.shape[1] == 0:
         msg = f"embeddings must be non-empty 1-D vectors, got array of shape {x.shape}"
         raise ValueError(msg)
-    bad = np.flatnonzero(~np.isfinite(x).all(axis=1))
+    bad = np.concatenate(
+        [c0 + np.flatnonzero(~np.isfinite(x[c0 : c0 + _CHUNK]).all(axis=1)) for c0 in range(0, len(x), _CHUNK)]
+    )
     if bad.size:
         msg = f"embeddings contain NaN or infinite values at document index(es) {bad[:10].tolist()}"
         raise ValueError(msg)
     return x
 
 
+_CHUNK = 16384
+"""Rows per step of the whole-matrix passes: their temporaries stay small (a 1M x 1024 matrix is
+4 GB; whole-matrix temporaries would need several times that)."""
+
+
 def l2_normalize(x: np.ndarray) -> np.ndarray:
-    """Return unit-norm FP32 rows; all-zero rows raise ``ValueError`` (they have no direction)."""
+    """Return unit-norm FP32 rows; all-zero rows raise ``ValueError`` (they have no direction).
+
+    Rows go ``_CHUNK`` at a time into one output array; each row's arithmetic does not depend on
+    the chunking."""
     x = np.asarray(x, dtype=np.float32)
-    # Scale by the max first so that very large or tiny values do not overflow or underflow.
-    peak = np.max(np.abs(x), axis=1, keepdims=True)
-    zero = np.flatnonzero(peak[:, 0] == 0)
-    if zero.size:
-        msg = f"all-zero embedding(s) at document index(es) {zero[:10].tolist()}: they have no direction to compare"
+    out = np.empty(x.shape, dtype=np.float32)
+    zero: list[np.ndarray] = []
+    for c0 in range(0, len(x), _CHUNK):
+        rows = x[c0 : c0 + _CHUNK]
+        # Scale by the max first so that very large or tiny values do not overflow or underflow.
+        peak = np.max(np.abs(rows), axis=1, keepdims=True)
+        is_zero = peak[:, 0] == 0
+        if is_zero.any():
+            zero.append(c0 + np.flatnonzero(is_zero))
+            continue
+        scaled = rows / peak
+        out[c0 : c0 + len(rows)] = scaled / np.linalg.norm(scaled, axis=1, keepdims=True)
+    if zero:
+        idx = np.concatenate(zero)
+        msg = f"all-zero embedding(s) at document index(es) {idx[:10].tolist()}: they have no direction to compare"
         raise ValueError(msg)
-    scaled = x / peak
-    return np.ascontiguousarray(scaled / np.linalg.norm(scaled, axis=1, keepdims=True), dtype=np.float32)
+    return out
 
 
 def prepare(x: np.ndarray, normalize: bool) -> np.ndarray:
