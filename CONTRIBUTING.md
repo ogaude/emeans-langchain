@@ -31,7 +31,7 @@ On a machine with a ROCm (or CUDA) build of torch:
 
 ```bash
 uv sync --group bench --inexact                    # --inexact keeps the GPU torch build installed
-uv pip install "emeans-rocm>=0.2.5,<0.3"         # AMD; skip for NVIDIA (stock faiss e-means)
+uv pip install -e ".[rocm]"                       # AMD (emeans-core[rocm]); skip for NVIDIA (stock faiss e-means)
 uv run python benchmarks/run.py --alias <host-alias> --device cuda --precisions fp32,bf16,fp16 \
     dedup-real rerank
 uv run python benchmarks/report.py               # regenerates BENCHMARKS.md

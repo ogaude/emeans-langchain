@@ -11,7 +11,7 @@ for large ingestion batches.
 | `EMeansDiversityCompressor` | `BaseDocumentCompressor` | Diversity reranker for `ContextualCompressionRetriever`: best documents from different clusters |
 | `EMeansDedupTransformer` | `BaseDocumentTransformer` | Ingest-time near-duplicate chunk removal, with an audit report and incremental ingestion |
 
-Status: alpha (0.1.2). The package name follows my other e-means integrations
+Status: alpha (0.1.3). The package name follows my other e-means integrations
 ([emeans-haystack](https://github.com/ogaude/emeans-haystack),
 [emeans-dify](https://github.com/ogaude/emeans-dify)) rather than `langchain-<provider>`.
 
@@ -24,7 +24,7 @@ pip install emeans-langchain            # CPU: langchain-core, emeans-core (nump
 The CPU backend is e-means itself (`NumpyEmeans`, which ships with `faiss-cpu`), not a
 different k-means. The clustering backend and the duplicate check come from
 [emeans-core](https://github.com/ogaude/emeans-core), shared with the other emeans integrations.
-A GPU is optional:
+A GPU is optional, and needs a GPU build of torch that you install first:
 
 ```bash
 # AMD GPU (ROCm): install a ROCm build of torch first, then the emeans-rocm port.
@@ -32,13 +32,14 @@ A GPU is optional:
 pip install --extra-index-url https://stable.repo.amd.com/rocm/whl-next/ "torch[device-gfx1200]==2.14.0+rocm10.1.0"
 pip install "emeans-langchain[rocm]"
 
-# NVIDIA GPU: install a CUDA build of torch, then
-pip install "emeans-langchain[gpu]"
+# NVIDIA GPU: install a CUDA build of torch, then the package; the stock faiss e-means GPU code is used.
+pip install emeans-langchain
 ```
 
-`[rocm]` adds `emeans-rocm` (AMD kernels through Triton) and does not install torch. `[gpu]` only
-requires `torch` and uses the stock faiss e-means GPU code: if no torch is installed, pip takes the
-PyPI wheel (a CUDA build on Linux x86-64, never ROCm). Install the torch build for your GPU first.
+`[rocm]` adds `emeans-rocm` (AMD kernels through Triton, through `emeans-core[rocm]`) and does not
+install torch. There is no extra that installs torch: `pip install torch` without an index URL takes
+the PyPI wheel (a CUDA build on Linux x86-64, never ROCm), so pick the torch build for your GPU
+yourself. torch and emeans-rocm are detected when the backend first runs.
 
 **Supported GPUs**: AMD through ROCm, as covered by emeans-rocm (RX 9000 / gfx120x tested by
 emeans-rocm; other targets compile-checked there). NVIDIA through CUDA uses upstream faiss
@@ -176,7 +177,7 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
 
 ## Backends, precision and determinism
 
-| | CPU (default) | AMD GPU, `[rocm]` | NVIDIA GPU, `[gpu]` |
+| | CPU (default) | AMD GPU, `[rocm]` | NVIDIA GPU (your CUDA torch) |
 |---|---|---|---|
 | Engine | faiss-cpu `NumpyEmeans` | `emeans_rocm` (Triton) | faiss `contrib.e_means` (torch) |
 | `precision="fp32"` | yes | yes | yes (untested here) |

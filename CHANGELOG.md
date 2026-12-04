@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-04
+
+### Removed
+
+- The `[gpu]` extra (`torch`). Without a torch already installed it made pip take the PyPI wheel, a
+  CUDA build on Linux x86-64, even on AMD machines. NVIDIA users install a CUDA build of torch
+  themselves; the stock faiss e-means GPU code is still used when torch sees a GPU (torch is
+  detected at run time, as before). `pip install "emeans-langchain[gpu]"` now only warns that the
+  extra does not exist and installs no torch.
+
+### Changed
+
+- `[rocm]` now requires `emeans-core[rocm]>=0.1,<0.2` instead of pinning `emeans-rocm` itself, so
+  the emeans-rocm range is kept in one place (emeans-core 0.1: `emeans-rocm>=0.2.5,<0.3`, the same
+  range as before). The extras now match emeans-core's.
+
 ## [0.1.2] - 2026-12-04
 
 ### Changed
@@ -74,6 +90,7 @@ and its section in `BENCHMARKS.md`) and is otherwise the same code.
 - Benchmark scripts (`benchmarks/`) with JSONL results and a generated `BENCHMARKS.md`, including
   the partition quality of the small-input `init` / `nepochs` defaults.
 
-[Unreleased]: https://github.com/ogaude/emeans-langchain/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/ogaude/emeans-langchain/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/ogaude/emeans-langchain/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/ogaude/emeans-langchain/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/ogaude/emeans-langchain/releases/tag/v0.1.1

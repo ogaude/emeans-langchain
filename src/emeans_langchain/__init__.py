@@ -9,7 +9,7 @@ from emeans_langchain.clustering_filter import EMeansClusteringFilter
 from emeans_langchain.dedup import DedupReport, DuplicateDrop, EMeansDedupTransformer, ReferenceVectors
 from emeans_langchain.diversity import EMeansDiversityCompressor
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
 
 __all__ = [
     "DedupReport",
