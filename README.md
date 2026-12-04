@@ -144,13 +144,13 @@ chunks are compared exactly, without clustering.
   earlier one, with 98% of drops sharing at least half their text; 0.95 found 32%.
 - Blocking is for large batches. On that 20k-chunk corpus, exact comparison
   (`num_clusters=1, max_cluster_size=10**9`) took 0.6 s against 1.5 s for blocking on the CPU,
-  and recalled more (66% against 62%). With e-means on an RX 9060 XT, blocking took 0.33 to
-  0.46 s (e-means about 45 ms against 1.2 s on the CPU) with about the same recall. On 100k
-  synthetic vectors, blocking took 2.5 to 5.8 s on a 10-core CPU and 0.6 to 1.2 s with the GPU,
+  and recalled more (66% against 62%). With e-means on an RX 9060 XT, blocking took 0.34 to
+  0.40 s (e-means about 45 ms against 1.2 s on the CPU) with about the same recall. On 100k
+  synthetic vectors, blocking took 2.5 to 5.8 s on a 10-core CPU and 0.46 to 0.82 s with the GPU,
   with 99% recall. On 1M vectors it took 43 to 104 s on the CPU, of which e-means training was 27
-  to 66 s, and 10.5 to 21 s with the GPU (e-means 0.7 to 1.8 s in fp32, 0.15 to 0.5 s in
-  bf16/fp16, same recall). The rest, mostly the duplicate check (matrix products), runs on the
-  CPU: about 10 to 19 s at 1M rows.
+  to 66 s, and 3.9 to 9 s with the GPU (e-means 0.7 to 1.8 s in fp32, 0.15 to 0.5 s in bf16/fp16,
+  same recall). With a GPU, the duplicate check's similarity products run there too; the leader
+  rule itself and input normalisation stay on the CPU.
 
 ## Backends, precision and determinism
 
