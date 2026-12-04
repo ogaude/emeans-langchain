@@ -7,14 +7,13 @@ from collections.abc import Sequence
 from typing import Literal
 
 import numpy as np
+from emeans_core import DEFAULT_GPU_THRESHOLD, EmbeddingCache, as_matrix, clamp_k, fit, l2_normalize
 from langchain_core.callbacks import Callbacks
 from langchain_core.documents import BaseDocumentCompressor, Document
 from langchain_core.embeddings import Embeddings
 from pydantic import ConfigDict, field_validator
 
-from emeans_langchain import _backend
-from emeans_langchain._vectors import aget_vectors, as_matrix, clamp_k, get_vectors, l2_normalize, with_metadata
-from emeans_langchain.cache import EmbeddingCache
+from emeans_langchain._vectors import aget_vectors, get_vectors, with_metadata
 
 CLUSTER_KEY = "emeans_cluster_id"
 SCORE_KEY = "emeans_query_similarity"
@@ -69,7 +68,7 @@ class EMeansDiversityCompressor(BaseDocumentCompressor):
     init: Literal["auto", "k-means++", "sample"] = "auto"
     """Seeding: k-means++ (better partitions on small inputs), e-means' sampled rows, or ``"auto"``
     (k-means++ when ``n * k <= 1e7``)."""
-    gpu_threshold: float = _backend.DEFAULT_GPU_THRESHOLD
+    gpu_threshold: float = DEFAULT_GPU_THRESHOLD
     """With ``device="auto"``, use a GPU only when ``n * k`` reaches this value."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -123,7 +122,7 @@ class EMeansDiversityCompressor(BaseDocumentCompressor):
             labels = np.zeros(n, dtype=np.int64)
         else:
             data = unit if self.normalize else np.ascontiguousarray(x, dtype=np.float32)
-            labels = _backend.fit(
+            labels = fit(
                 data,
                 k,
                 spherical=self.normalize,

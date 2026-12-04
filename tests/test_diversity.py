@@ -61,7 +61,7 @@ def test_top_n_larger_than_input() -> None:
 
 def test_num_clusters_clamped_with_warning(caplog: pytest.LogCaptureFixture) -> None:
     docs, emb = make_docs(blobs(1, 3))
-    with caplog.at_level(logging.WARNING, logger="emeans_langchain"):
+    with caplog.at_level(logging.WARNING, logger="emeans_core"):
         out = EMeansDiversityCompressor(embeddings=emb, top_n=2, num_clusters=10).compress_documents(docs, "q")
     assert len(out) == 2
     assert "larger than the 3 documents" in caplog.text

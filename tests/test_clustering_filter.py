@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import threading
 
+import emeans_core
 import numpy as np
 import pytest
 from langchain_core.documents import Document
 from sklearn.metrics import adjusted_rand_score
 
-from emeans_langchain import EmbeddingCache, EMeansClusteringFilter, _backend
+from emeans_langchain import EmbeddingCache, EMeansClusteringFilter
 from emeans_langchain.clustering_filter import select_closest
 from tests.conftest import KeyedEmbeddings, blobs, make_docs
 
@@ -51,7 +52,7 @@ def test_partition_agreement_on_overlapping_data() -> None:
 
     x = blobs(8, 25, dim=16, spread=0.15, seed=11)
     sk = KMeans(n_clusters=8, random_state=42).fit(x).labels_
-    ours = _backend.fit(x, 8, spherical=True, seed=42, device="cpu").labels
+    ours = emeans_core.fit(x, 8, spherical=True, seed=42, device="cpu").labels
     truth = np.repeat(np.arange(8), 25)
     assert adjusted_rand_score(sk, ours) >= 0.8
     assert adjusted_rand_score(truth, ours) >= 0.8

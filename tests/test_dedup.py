@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 import threading
-import tracemalloc
 
+import emeans_core
 import numpy as np
 import pytest
 from langchain_core.documents import Document
 from langchain_core.vectorstores import InMemoryVectorStore
 
 from emeans_langchain import EMeansDedupTransformer, ReferenceVectors
-from emeans_langchain._dedup_core import KEPT, exact_leader_dedup, leader_dedup
 from tests.conftest import KeyedEmbeddings, blobs, make_docs
 
 
@@ -107,7 +106,7 @@ def test_edge_cases() -> None:
 def test_num_clusters_larger_than_input_is_clamped(caplog: pytest.LogCaptureFixture) -> None:
     x = blobs(6, 1, dim=8)  # six distinct directions
     docs, emb = make_docs(np.vstack([x, x[0]]))
-    with caplog.at_level("WARNING", logger="emeans_langchain"):
+    with caplog.at_level("WARNING", logger="emeans_core"):
         out = EMeansDedupTransformer(embeddings=emb, num_clusters=50).transform_documents(docs)
     assert len(out) == 6
     assert "larger than the 7 documents" in caplog.text
@@ -122,8 +121,8 @@ def test_blocking_drops_are_verified_and_recall_is_high(neighbors: int) -> None:
     docs = [Document(page_content=f"d{i}", metadata={"embedding": v.tolist()}) for i, v in enumerate(x)]
     t = EMeansDedupTransformer(num_clusters=40, neighbor_clusters=neighbors, device="cpu")
     report = t.find_duplicates(docs)
-    exact_abs, _ = exact_leader_dedup(x, np.arange(len(x)), 0.92)
-    exact_drops = set(np.flatnonzero(exact_abs != KEPT).tolist())
+    # the exact leader rule: no blocking when the whole batch fits one cluster
+    exact_drops = {d.index for d in emeans_core.dedup(x, max_cluster_size=len(x), device="cpu").drops}
     ours = {d.index for d in report.drops}
     for drop in report.drops:  # every drop is a verified pair above the threshold
         assert float(x[drop.index] @ x[drop.kept_index]) >= 0.92 - 1e-5
@@ -131,16 +130,6 @@ def test_blocking_drops_are_verified_and_recall_is_high(neighbors: int) -> None:
     recall = len(ours & exact_drops) / len(exact_drops)
     assert recall >= {0: 0.85, 1: 0.95, 2: 0.97}[neighbors]
     assert report.num_clusters == 40
-
-
-def test_single_probe_paths_agree() -> None:
-    """The vectorised per-cluster path and the per-row path give the same answer with one cluster."""
-    x, _ = near_duplicates(800, 0.3, dim=16, noise=0.2, seed=1)
-    order = np.arange(len(x))
-    a, sa = leader_dedup(x, order, np.zeros((len(x), 1), dtype=np.int64), 0.9, block=64)
-    b, sb = leader_dedup(x, order, np.zeros((len(x), 2), dtype=np.int64), 0.9)
-    assert np.array_equal(a, b)
-    np.testing.assert_allclose(sa, sb, atol=1e-6)
 
 
 def test_oversized_clusters_are_resplit() -> None:
@@ -159,17 +148,6 @@ def test_identical_vectors_cannot_be_split_but_dedup_still_works() -> None:
     out = EMeansDedupTransformer(num_clusters=2, max_cluster_size=256, device="cpu").transform_documents(docs)
     assert len(out) == 6
     assert len(out[0].metadata["emeans_duplicates"]) == 2999
-
-
-def test_memory_is_bounded_no_n_by_n_matrix() -> None:
-    n, d = 12_000, 8
-    x = np.random.default_rng(0).standard_normal((n, d)).astype(np.float32)
-    x /= np.linalg.norm(x, axis=1, keepdims=True)
-    tracemalloc.start()
-    leader_dedup(x, np.arange(n), np.zeros((n, 1), dtype=np.int64), 0.9999, block=512, tile=2048)
-    _, peak = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
-    assert peak < n * n * 4 / 10  # an N x N float32 matrix would be 576 MB; we stay far below
 
 
 # ---------------------------------------------------------------- incremental ingestion

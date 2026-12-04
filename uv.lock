@@ -557,11 +557,49 @@ wheels = [
 ]
 
 [[package]]
-name = "emeans-langchain"
-version = "0.1.1"
-source = { editable = "." }
+name = "emeans-core"
+version = "0.1.0"
+source = { editable = "../emeans-core" }
 dependencies = [
     { name = "faiss-cpu" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "emeans-rocm", marker = "extra == 'rocm'", specifier = ">=0.2.5,<0.3" },
+    { name = "faiss-cpu", specifier = ">=1.16.0,<2" },
+    { name = "numpy", specifier = ">=2.0,<3" },
+]
+provides-extras = ["rocm"]
+
+[package.metadata.requires-dev]
+bench = [
+    { name = "scikit-learn", specifier = ">=1.5" },
+    { name = "scipy", specifier = ">=1.11" },
+]
+dev = [
+    { name = "mypy", specifier = ">=1.13" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "ruff", specifier = ">=0.8" },
+    { name = "scikit-learn", specifier = ">=1.5" },
+]
+lint = [
+    { name = "mypy", specifier = ">=1.13" },
+    { name = "ruff", specifier = ">=0.8" },
+]
+test = [
+    { name = "pytest", specifier = ">=8" },
+    { name = "scikit-learn", specifier = ">=1.5" },
+]
+
+[[package]]
+name = "emeans-langchain"
+version = "0.1.2"
+source = { editable = "." }
+dependencies = [
+    { name = "emeans-core" },
     { name = "langchain-core" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -609,8 +647,8 @@ test = [
 
 [package.metadata]
 requires-dist = [
+    { name = "emeans-core", editable = "../emeans-core" },
     { name = "emeans-rocm", marker = "extra == 'rocm'", specifier = ">=0.2.5,<0.3" },
-    { name = "faiss-cpu", specifier = ">=1.16.0" },
     { name = "langchain-classic", marker = "extra == 'examples'", specifier = ">=1.0.0" },
     { name = "langchain-core", specifier = ">=1.0.0,<2.0.0" },
     { name = "numpy", specifier = ">=2.0" },
