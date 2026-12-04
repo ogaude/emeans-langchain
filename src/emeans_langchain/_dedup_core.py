@@ -182,8 +182,207 @@ def _by_row(
     kept: dict[int, _Kept],
     absorber: np.ndarray,
     score: np.ndarray,
+    block: int = 2048,
+    tile: int = 8192,
+    top: int = 8,
 ) -> None:
-    """Several probes per row: rows are visited one by one in keep order."""
+    """Several probes per row: the leader rule in two passes.
+
+    1. Candidates, with matrix products. For every cluster ``c``, the rows probing ``c`` are compared
+       with the rows filed in ``c`` (its reference rows, then its input rows in keep order). A pair
+       is a candidate when its similarity is at least ``cut`` and the filed row comes first. Each
+       (row, cluster) list keeps its best ``top`` candidates, ranked as the leader rule ranks them:
+       higher similarity, then earlier filed position.
+    2. Resolution, in keep order, over the rows that have candidates. A row is absorbed by its best
+       candidate that is still kept (similarity, then earlier probe column, then earlier filed
+       position); rows without candidates are kept. When no listed candidate of a truncated
+       (row, cluster) list is kept, that cluster is searched again against its kept rows.
+
+    Every drop is backed by an FP32 similarity >= ``cut``, as in ``_by_row_loop``; both agree except
+    where two similarities differ by float rounding only (matrix products and matrix-vector
+    products may round differently). Rows whose leader is the most similar kept row are the same.
+    """
+    n = x.shape[0]
+    m = len(order)
+    if m == 0:
+        return
+    pos = np.full(n, m, dtype=np.int64)
+    pos[order] = np.arange(m)
+    own = probes[:, 0]
+    p = probes.shape[1]
+
+    # Input rows filed in each cluster, in keep order.
+    mem_rows = order[np.argsort(own[order], kind="stable")]
+    mem_lab = own[mem_rows]
+    # Rows probing each cluster with the first column naming it (repeated cluster ids are merged).
+    q_rows = np.repeat(order, p)
+    q_lab = probes[order].reshape(-1)
+    q_col = np.tile(np.arange(p, dtype=np.int64), m)
+    srt = np.lexsort((q_col, q_rows, q_lab))
+    q_rows, q_lab, q_col = q_rows[srt], q_lab[srt], q_col[srt]
+    first = np.ones(len(q_rows), dtype=bool)
+    first[1:] = (q_lab[1:] != q_lab[:-1]) | (q_rows[1:] != q_rows[:-1])
+    q_rows, q_lab, q_col = q_rows[first], q_lab[first], q_col[first]
+
+    clusters = np.unique(q_lab)
+    m_lo, m_hi = np.searchsorted(mem_lab, clusters, "left"), np.searchsorted(mem_lab, clusters, "right")
+    q_lo, q_hi = np.searchsorted(q_lab, clusters, "left"), np.searchsorted(q_lab, clusters, "right")
+
+    parts: list[tuple[np.ndarray, ...]] = []  # (row, code, filed position, column, similarity, input row)
+    trunc: list[tuple[np.ndarray, np.ndarray]] = []
+    for ci, c in enumerate(clusters.tolist()):
+        mat, codes, mem_input, mem_pos = _filed(x, kept.get(c), mem_rows[m_lo[ci] : m_hi[ci]], pos)
+        if len(mat) == 0:
+            continue
+        queries = q_rows[q_lo[ci] : q_hi[ci]]
+        cols = q_col[q_lo[ci] : q_hi[ci]]
+        for b0 in range(0, len(queries), block):
+            qi = queries[b0 : b0 + block]
+            r, j, sv, total = _candidates(x[qi], pos[qi], mat, mem_pos, cut, tile, top)
+            if len(r):
+                parts.append((qi[r], codes[j], j, cols[b0 : b0 + block][r], sv, mem_input[j]))
+            over = np.flatnonzero(total > top)
+            if len(over):
+                trunc.append((qi[over], np.full(len(over), c, dtype=np.int64)))
+    if not parts:
+        return
+
+    row, code, key, col, sim, mem = (np.concatenate(z) for z in zip(*parts, strict=True))
+    srt = np.lexsort((key, col, -sim, pos[row]))  # by row in keep order, then the leader rule's ranking
+    row, code, col, sim, mem = row[srt], code[srt], col[srt], sim[srt], mem[srt]
+    bounds = np.r_[0, np.flatnonzero(np.diff(row)) + 1, len(row)]
+    truncated: set[tuple[int, int]] = set()
+    if trunc:
+        truncated = set(
+            zip(
+                np.concatenate([t[0] for t in trunc]).tolist(),
+                np.concatenate([t[1] for t in trunc]).tolist(),
+                strict=True,
+            )
+        )
+    trunc_rows = {r for r, _ in truncated}
+
+    dropped = np.zeros(n, dtype=bool)
+    starts = bounds[:-1].tolist()
+    ends = bounds[1:].tolist()
+    rows_l = row[bounds[:-1]].tolist()
+    for a, b, j in zip(starts, ends, rows_l, strict=True):
+        mems = mem[a:b]
+        alive = (mems < 0) | ~dropped[mems]  # mems < 0 indexes from the end, masked by the first term
+        hit = int(alive.argmax()) if alive.any() else -1
+        if hit >= 0:
+            b_sim, b_code, b_col = float(sim[a + hit]), int(code[a + hit]), int(col[a + hit])
+        else:
+            b_sim, b_code, b_col = -np.inf, KEPT, p
+        if j in trunc_rows:
+            lists = (truncated, col[a:b], alive)
+            filed = (kept, mem_rows, mem_lab, pos, dropped)
+            b_sim, b_code = _recheck(x, j, probes[j], lists, (b_sim, b_code, b_col), filed)
+        if b_sim >= cut:
+            dropped[j] = True
+            absorber[j], score[j] = b_code, b_sim
+
+
+def _filed(
+    x: np.ndarray, store: _Kept | None, members: np.ndarray, pos: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Rows filed in one cluster in leader order: reference rows first, then input rows.
+
+    Returns the vectors, their absorber codes, their input row (-1 for a reference row) and their
+    keep position (-1 for a reference row, earlier than every input row)."""
+    n_ref = store.count if store is not None else 0
+    if n_ref == 0:
+        return x[members], members, members, pos[members]
+    assert store is not None
+    return (
+        np.concatenate([store.mat[:n_ref], x[members]]),
+        np.concatenate([store.codes[:n_ref], members]),
+        np.concatenate([np.full(n_ref, -1, dtype=np.int64), members]),
+        np.concatenate([np.full(n_ref, -1, dtype=np.int64), pos[members]]),
+    )
+
+
+def _candidates(
+    qx: np.ndarray, q_pos: np.ndarray, mat: np.ndarray, mem_pos: np.ndarray, cut: np.float32, tile: int, top: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Candidate pairs (query, filed row) with similarity >= ``cut`` and the filed row first.
+
+    At most ``top`` per query, the most similar (earlier filed row on ties). Also returns each
+    query's total number of candidates before truncation."""
+    total = np.zeros(len(qx), dtype=np.int64)
+    rs: list[np.ndarray] = []
+    js: list[np.ndarray] = []
+    ss: list[np.ndarray] = []
+    for t0 in range(0, len(mat), tile):
+        sims = qx @ mat[t0 : t0 + tile].T
+        ok = (sims >= cut) & (mem_pos[None, t0 : t0 + tile] < q_pos[:, None])
+        count = ok.sum(axis=1)
+        total += count
+        heavy = np.flatnonzero(count > top)
+        if len(heavy):
+            masked = np.where(ok[heavy], sims[heavy], -np.inf)
+            best = np.argsort(-masked, axis=1, kind="stable")[:, :top]
+            sub = np.zeros((len(heavy), ok.shape[1]), dtype=bool)
+            np.put_along_axis(sub, best, True, axis=1)
+            ok[heavy] = sub
+        r, j = np.nonzero(ok)
+        rs.append(r)
+        js.append(j + t0)
+        ss.append(sims[r, j])
+    r, j, sv = np.concatenate(rs), np.concatenate(js), np.concatenate(ss)
+    if len(mat) > tile and len(r):  # merge tiles: best ``top`` per query again
+        srt = np.lexsort((j, -sv, r))
+        r, j, sv = r[srt], j[srt], sv[srt]
+        start = np.r_[0, np.flatnonzero(np.diff(r)) + 1]
+        rank = np.arange(len(r)) - np.repeat(start, np.diff(np.r_[start, len(r)]))
+        keep = rank < top
+        r, j, sv = r[keep], j[keep], sv[keep]
+    return r, j, sv, total
+
+
+def _recheck(
+    x: np.ndarray,
+    j: int,
+    row_probes: np.ndarray,
+    lists: tuple[set[tuple[int, int]], np.ndarray, np.ndarray],
+    best: tuple[float, int, int],
+    filed: tuple[dict[int, _Kept], np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+) -> tuple[float, int]:
+    """Search again, against their kept rows, the truncated clusters where no listed candidate is kept."""
+    truncated, cols, alive = lists
+    kept, mem_rows, mem_lab, pos, dropped = filed
+    b_sim, b_code, b_col = best
+    seen: set[int] = set()
+    for c_col, c in enumerate(row_probes.tolist()):
+        if c in seen:
+            continue
+        seen.add(c)
+        if (j, c) not in truncated or alive[cols == c_col].any():
+            continue
+        lo, hi = np.searchsorted(mem_lab, [c, c + 1])
+        members = mem_rows[lo:hi]
+        members = members[(pos[members] < pos[j]) & ~dropped[members]]
+        mat, codes, _, _ = _filed(x, kept.get(c), members, pos)
+        if len(mat) == 0:
+            continue
+        sims = mat @ x[j]
+        k = int(sims.argmax())
+        s = float(sims[k])
+        if s > b_sim or (s == b_sim and c_col < b_col):
+            b_sim, b_code, b_col = s, int(codes[k]), c_col
+    return b_sim, b_code
+
+
+def _by_row_loop(
+    x: np.ndarray,
+    order: np.ndarray,
+    probes: np.ndarray,
+    cut: np.float32,
+    kept: dict[int, _Kept],
+    absorber: np.ndarray,
+    score: np.ndarray,
+) -> None:
+    """Row-by-row leader rule with several probes per row (reference for ``_by_row``; slow)."""
     d = x.shape[1]
     for j in order:
         j = int(j)

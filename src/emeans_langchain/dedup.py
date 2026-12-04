@@ -270,10 +270,11 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
         near = _backend.nearest_centroids(unit, centroids, m + 1, backend="gpu" if backend == "gpu" else "cpu")
         probes = np.empty((len(unit), m + 1), dtype=np.int64)
         probes[:, 0] = labels
-        for row in range(len(unit)):
-            others = [int(c) for c in near[row] if c != labels[row]][:m]
-            others += [int(labels[row])] * (m - len(others))
-            probes[row, 1:] = others
+        # The nearest clusters other than the row's own, nearest first; padded with the own cluster.
+        other = near != labels[:, None]
+        first = np.argsort(~other, axis=1, kind="stable")[:, :m]
+        picked = np.take_along_axis(near, first, axis=1)
+        probes[:, 1:] = np.where(np.arange(m)[None, :] < other.sum(axis=1)[:, None], picked, labels[:, None])
         return probes
 
     # ------------------------------------------------------------------ core
