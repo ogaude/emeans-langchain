@@ -13,6 +13,15 @@ uv run mypy
 ```
 
 `--inexact` keeps a GPU torch build that you installed yourself (plain `uv sync` removes it).
+
+emeans-core comes from PyPI. To work on both at once, install a checkout of it over the locked
+version and run without syncing, which would put the PyPI one back:
+
+```bash
+uv pip install -e ../emeans-core
+uv run --no-sync pytest
+```
+
 The GPU tests live in emeans-core. CI runs the CPU suite on Python 3.11
 and 3.14, each with the oldest supported (`1.0.0`) and the latest `langchain-core`.
 
