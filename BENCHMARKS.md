@@ -206,6 +206,63 @@ CPU fits, d=384: single-threaded (the default when `n * k * d <= 2e8`) against O
 | 10,000 | 100 | 3.8e+08 | 760.2 ms | 819.9 ms |
 | 20,000 | 141 | 1.1e+09 | 1.61 s | 1.58 s |
 
+## Small-input defaults: seeding and epochs
+
+Why `init="auto"` uses k-means++ and `nepochs=None` 20 epochs when `n * k <= 1e7`. Noisy clusters of equal size around random unit centres (d=384, per-dimension noise `spread`, normalised), `_backend.fit` on the CPU, FP32, spherical, 30 data and fit seeds per case. Inertia is the mean `1 - cosine` to the assigned centroid (lower is better; the change is the mean per-seed change against the default); ARI is against the true clusters; *worse* counts the seeds where the setting's inertia is higher than the default's.
+
+- **dev-cpu**: Intel(R) Core(TM) Ultra 5 225 (10 cores / 10 threads, 30.6 GiB RAM, governor powersave); GPU: none used; CachyOS, kernel 7.3.6-3-cachyos, bare-metal-or-vm; Python 3.12.13; emeans-langchain 0.1.1, emeans-rocm 0.2.11, faiss-cpu 1.16.0, langchain-core 1.9.0, numpy 2.5.5, torch 2.14.0+rocm10.1.0; BLAS scipy-openblas; git 7cbe642de0
+
+| n | k | spread | setting | inertia | change | ARI mean | ARI min | worse |
+|---|---|---|---|---|---|---|---|---|
+| 20 | 4 | 0.03 | default (k-means++, 20 epochs) | 0.1084 | +0.0% | 1.000 | 1.00 | 0/30 |
+| 20 | 4 | 0.03 | k-means++, 5 epochs | 0.1120 | +3.2% | 0.986 | 0.58 | 1/30 |
+| 20 | 4 | 0.03 | sampled seeds, 20 epochs | 0.1354 | +24.9% | 0.908 | 0.58 | 7/30 |
+| 20 | 4 | 0.03 | e-means plain (sampled seeds, 5 epochs) | 0.1272 | +16.9% | 0.934 | 0.58 | 5/30 |
+| 20 | 4 | 0.05 | default (k-means++, 20 epochs) | 0.2232 | +0.0% | 0.986 | 0.58 | 0/30 |
+| 20 | 4 | 0.05 | k-means++, 5 epochs | 0.2231 | +0.4% | 0.986 | 0.58 | 1/30 |
+| 20 | 4 | 0.05 | sampled seeds, 20 epochs | 0.2421 | +9.0% | 0.906 | 0.58 | 7/30 |
+| 20 | 4 | 0.05 | e-means plain (sampled seeds, 5 epochs) | 0.2413 | +8.5% | 0.906 | 0.58 | 7/30 |
+| 50 | 4 | 0.03 | default (k-means++, 20 epochs) | 0.1256 | +0.0% | 1.000 | 1.00 | 0/30 |
+| 50 | 4 | 0.03 | k-means++, 5 epochs | 0.1256 | +0.0% | 1.000 | 1.00 | 0/30 |
+| 50 | 4 | 0.03 | sampled seeds, 20 epochs | 0.1416 | +12.7% | 0.949 | 0.61 | 4/30 |
+| 50 | 4 | 0.03 | e-means plain (sampled seeds, 5 epochs) | 0.1566 | +24.6% | 0.903 | 0.61 | 9/30 |
+| 50 | 4 | 0.05 | default (k-means++, 20 epochs) | 0.2583 | +0.0% | 1.000 | 1.00 | 0/30 |
+| 50 | 4 | 0.05 | k-means++, 5 epochs | 0.2618 | +1.4% | 0.987 | 0.62 | 1/30 |
+| 50 | 4 | 0.05 | sampled seeds, 20 epochs | 0.2778 | +7.5% | 0.925 | 0.61 | 6/30 |
+| 50 | 4 | 0.05 | e-means plain (sampled seeds, 5 epochs) | 0.2770 | +7.3% | 0.927 | 0.61 | 6/30 |
+| 100 | 4 | 0.03 | default (k-means++, 20 epochs) | 0.1317 | +0.0% | 1.000 | 1.00 | 0/30 |
+| 100 | 4 | 0.03 | k-means++, 5 epochs | 0.1317 | -0.0% | 1.000 | 1.00 | 0/30 |
+| 100 | 4 | 0.03 | sampled seeds, 20 epochs | 0.1317 | +0.0% | 1.000 | 1.00 | 0/30 |
+| 100 | 4 | 0.03 | e-means plain (sampled seeds, 5 epochs) | 0.1356 | +3.0% | 0.989 | 0.66 | 1/30 |
+| 100 | 4 | 0.05 | default (k-means++, 20 epochs) | 0.2717 | +0.0% | 1.000 | 1.00 | 0/30 |
+| 100 | 4 | 0.05 | k-means++, 5 epochs | 0.2717 | +0.0% | 1.000 | 1.00 | 0/30 |
+| 100 | 4 | 0.05 | sampled seeds, 20 epochs | 0.2717 | +0.0% | 1.000 | 1.00 | 0/30 |
+| 100 | 4 | 0.05 | e-means plain (sampled seeds, 5 epochs) | 0.2782 | +2.4% | 0.977 | 0.64 | 2/30 |
+| 100 | 10 | 0.03 | default (k-means++, 20 epochs) | 0.1245 | +0.0% | 0.995 | 0.86 | 0/30 |
+| 100 | 10 | 0.03 | k-means++, 5 epochs | 0.1320 | +6.4% | 0.973 | 0.86 | 6/30 |
+| 100 | 10 | 0.03 | sampled seeds, 20 epochs | 0.1474 | +18.7% | 0.927 | 0.75 | 14/30 |
+| 100 | 10 | 0.03 | e-means plain (sampled seeds, 5 epochs) | 0.1648 | +32.8% | 0.874 | 0.67 | 23/30 |
+| 100 | 10 | 0.05 | default (k-means++, 20 epochs) | 0.2607 | +0.0% | 0.968 | 0.86 | 0/30 |
+| 100 | 10 | 0.05 | k-means++, 5 epochs | 0.2633 | +1.2% | 0.959 | 0.86 | 7/30 |
+| 100 | 10 | 0.05 | sampled seeds, 20 epochs | 0.2727 | +5.0% | 0.926 | 0.86 | 16/30 |
+| 100 | 10 | 0.05 | e-means plain (sampled seeds, 5 epochs) | 0.2838 | +9.3% | 0.887 | 0.75 | 20/30 |
+| 200 | 10 | 0.03 | default (k-means++, 20 epochs) | 0.1304 | +0.0% | 1.000 | 1.00 | 0/30 |
+| 200 | 10 | 0.03 | k-means++, 5 epochs | 0.1334 | +2.3% | 0.991 | 0.87 | 2/30 |
+| 200 | 10 | 0.03 | sampled seeds, 20 epochs | 0.1398 | +7.2% | 0.973 | 0.87 | 6/30 |
+| 200 | 10 | 0.03 | e-means plain (sampled seeds, 5 epochs) | 0.1522 | +16.7% | 0.941 | 0.77 | 13/30 |
+| 200 | 10 | 0.05 | default (k-means++, 20 epochs) | 0.2775 | +0.0% | 0.970 | 0.87 | 0/30 |
+| 200 | 10 | 0.05 | k-means++, 5 epochs | 0.2763 | -0.2% | 0.974 | 0.87 | 4/30 |
+| 200 | 10 | 0.05 | sampled seeds, 20 epochs | 0.2777 | +0.3% | 0.970 | 0.86 | 6/30 |
+| 200 | 10 | 0.05 | e-means plain (sampled seeds, 5 epochs) | 0.2911 | +5.2% | 0.925 | 0.69 | 14/30 |
+| 1,000 | 32 | 0.03 | default (k-means++, 20 epochs) | 0.1424 | +0.0% | 0.972 | 0.92 | 0/30 |
+| 1,000 | 32 | 0.03 | k-means++, 5 epochs | 0.1447 | +1.8% | 0.967 | 0.92 | 16/30 |
+| 1,000 | 32 | 0.03 | sampled seeds, 20 epochs | 0.1562 | +9.9% | 0.936 | 0.86 | 28/30 |
+| 1,000 | 32 | 0.03 | e-means plain (sampled seeds, 5 epochs) | 0.1714 | +20.6% | 0.895 | 0.78 | 30/30 |
+| 1,000 | 32 | 0.05 | default (k-means++, 20 epochs) | 0.2864 | +0.0% | 0.960 | 0.89 | 0/30 |
+| 1,000 | 32 | 0.05 | k-means++, 5 epochs | 0.2908 | +1.6% | 0.947 | 0.88 | 23/30 |
+| 1,000 | 32 | 0.05 | sampled seeds, 20 epochs | 0.2898 | +1.3% | 0.949 | 0.92 | 19/30 |
+| 1,000 | 32 | 0.05 | e-means plain (sampled seeds, 5 epochs) | 0.3012 | +5.3% | 0.914 | 0.86 | 26/30 |
+
 ## Reproduce
 
 ```bash

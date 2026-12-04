@@ -201,8 +201,11 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
   clustering filter then allows all-zero vectors). Dedup scores are cosine similarities in both cases.
 - `init="auto"` seeds with k-means++ when `n × k <= 1e7` and uses e-means' seeded sample
   otherwise; `nepochs=None` means 20 epochs for those small problems and 5 otherwise. e-means'
-  batch laws pick very small batches on tiny inputs; without these two settings it found
-  noticeably worse partitions on retrieval-sized inputs in my tests.
+  batch laws pick very small batches on tiny inputs. On noisy synthetic clusters of 20 to 1,000
+  rows (d=384, 30 seeds per case), plain e-means (sampled seeds, 5 epochs) left a 2 to 33% higher
+  mean inertia than these defaults, and agreed less with the true clusters (mean ARI 0.87 to 0.99
+  against 0.96 to 1.00). The k-means++ seeding gives most of the gain (BENCHMARKS.md, small-input
+  defaults section).
 - Small CPU fits (`n × k × d <= 2e8`) run faiss single-threaded, scoped to the calling thread:
   OpenMP start-up cost dominates them (75 ms against 7 ms for 50 documents), and larger fits up to
   `1e9` were never more than about 10% slower single-threaded (backend section of BENCHMARKS.md).
