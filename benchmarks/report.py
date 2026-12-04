@@ -60,6 +60,8 @@ def load(paths: Iterable[Path]) -> list[dict[str, Any]]:
                 record = json.loads(line)
                 record["_file"] = path.name
                 records.append(record)
+    # "Latest" means latest run, whichever file holds it (stable within a run).
+    records.sort(key=lambda r: str(r.get("manifest", {}).get("run_started_utc") or ""))
     return records
 
 
@@ -362,7 +364,8 @@ def backend(records: list[dict[str, Any]]) -> list[str]:
         "",
         "e-means fit alone (`_backend.fit`, fp32, spherical, `k = round(sqrt(n))`, default `init` and "
         '`nepochs`), warm process. This is what the `device="auto"` threshold (`n * k >= 1e6`) is '
-        "chosen from.",
+        "chosen from. Up to `n * k = 1e7` the defaults seed with k-means++ and run 20 epochs, above it "
+        "e-means' sampled seeds and 5 epochs: hence the faster fits at 50,000 rows than at 20,000.",
         "",
     ]
     out += (_platforms(fits) or ["- no results yet"]) + [""]
@@ -377,9 +380,8 @@ def backend(records: list[dict[str, Any]]) -> list[str]:
         out.append(f"| {d} | {n:,} | {k} | {n * k:.1e} | {_ms(cpu)} | {_ms(gpu)} | {ratio} |")
     out += ["", "First fit in a fresh process (imports, backend and GPU start-up; median of 5 processes):", ""]
     out += ["| device | n | k | first fit | second fit |", "|---|---|---|---|---|"]
-    for record in cold:
-        if record.get("status") != "ok":
-            continue
+    latest_cold = {r["params"]["device"]: r for r in cold if r.get("status") == "ok"}
+    for record in latest_cold.values():
         p, q = record["params"], record["quality"]
         out.append(
             f"| {p['device']} | {p['n']:,} | {p['k']} | {q['first_fit_ms_median']:.0f} ms | "

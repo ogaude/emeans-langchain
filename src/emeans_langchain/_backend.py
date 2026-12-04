@@ -42,7 +42,8 @@ KMEANS_PP_MAX_WORK = 1e7
 SINGLE_THREAD_MAX_WORK = 2e8
 """CPU fits with ``n * k * d`` up to this run faiss single-threaded: OpenMP start-up costs several
 milliseconds per call, which dominates small (retrieval-sized) problems: on a 10-core CPU, 50 to
-200 rows took 7.5 to 16 ms single-threaded against 50 to 119 ms with OpenMP (BENCHMARKS.md)."""
+200 rows took 7 to 14 ms single-threaded against 29 to 75 ms with OpenMP, and fits up to
+``n * k * d = 1.1e9`` ran within 10% either way (BENCHMARKS.md, backend section)."""
 
 SMALL_NEPOCHS = 20.0
 """Epochs used by ``nepochs=None`` when ``n * k <= KMEANS_PP_MAX_WORK``."""
@@ -50,8 +51,8 @@ SMALL_NEPOCHS = 20.0
 DEFAULT_GPU_THRESHOLD = 1e6
 """With ``device="auto"``, a GPU is used only when ``n * k`` reaches this value. Measured on an
 RX 9060 XT against a 10-core CPU (BENCHMARKS.md, backend section): in a warm process, e-means
-training on the GPU is 2 to 4x slower at ``n * k = 1e3``, breaks even near 1e4, and is 6 to 7x
-faster at 1e6 and 19 to 28x faster from 1e7 up. The first GPU fit in a process takes about 1.7 s
+training on the GPU is 2 to 3x slower at ``n * k = 1e3``, 1.4 to 5x faster at 1e4, 7 to 8x
+faster at 1e6 and 23 to 28x faster from 1e7 up. The first GPU fit in a process takes about 1.6 s
 (torch import, HIP start-up), which 1e6 pays back within a few calls; retrieval-sized inputs
 stay on the CPU."""
 

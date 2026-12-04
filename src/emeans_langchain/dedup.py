@@ -119,8 +119,9 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
     """Clusters larger than this are split again with e-means (up to 4 rounds)."""
     neighbor_clusters: int = 2
     """Extra nearest clusters searched for each chunk (0: own cluster only, lowest recall). Measured
-    on 1M synthetic rows and on real chunks, 2 finds 95-99% of the exact comparison's drops against
-    91-99% for 1, for 0-12% more time."""
+    on 1M synthetic rows and on real chunks, 2 finds 95-99.4% of the exact comparison's drops
+    against 91-98.8% for 1, for 3-11% more time on the synthetic rows (CPU and GPU) and no
+    measurable difference on the real chunks."""
     reference: Any = None
     """Already-indexed content to check against: ``ReferenceVectors`` or a LangChain ``VectorStore``
     (queried with ``similarity_search_by_vector``; returned documents are re-embedded unless they carry

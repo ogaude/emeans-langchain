@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.1.0] - unreleased
+## [0.1.0] - 2026-12-04
 
 ### Added
 
@@ -24,12 +24,18 @@ All notable changes to this project are documented here. The format follows
 - `python -m emeans_langchain.env`: sanitised platform manifest for bug reports and benchmarks.
 - `device="auto"` moves to the GPU at `n * k >= 1e6` (`gpu_threshold`), from GPU measurements
   on an RX 9060 XT; retrieval-sized inputs stay on the CPU.
-- The duplicate check with `neighbor_clusters >= 1` compares candidates with matrix products and
-  resolves the leader rule only over rows that have candidates (same result as the row-by-row
-  rule; 1M rows: 100 s instead of 244 s on a 10-core CPU). When e-means runs on the GPU, the
-  candidate similarities are computed there too (1M rows: 9 s instead of 112 s).
-- `neighbor_clusters` defaults to 2 (was 1): it finds about half of the exact comparison's drops
-  that 1 misses, for 0 to 12% more time (measured on 1M synthetic rows and on real chunks).
+- The duplicate check compares candidates with matrix products and resolves the leader rule only
+  over rows that have candidates, with the same result as the row-by-row rule (1M rows, d=1024,
+  1 neighbour: 91 s on a 10-core CPU, 244 s with a row-by-row check). When e-means runs on the
+  GPU, the candidate similarities are computed there too (same input: 9 s; 21 s with the products
+  on the CPU, 112 s row by row).
+- The duplicate check stays fast and memory-bounded on piles of identical or near-identical
+  chunks, and stays exact when the host process enables reduced-precision GPU matrix products
+  (TF32, bf16): pairs near the threshold are confirmed in FP32 on the CPU. Input normalisation
+  works in row chunks, so it needs no whole-matrix temporaries.
+- `neighbor_clusters` defaults to 2: it finds about half of the exact comparison's drops that 1
+  misses, for 3 to 11% more time on 1M synthetic rows (CPU and GPU) and no measurable difference
+  on real chunks.
 - Benchmark scripts (`benchmarks/`) with JSONL results and a generated `BENCHMARKS.md`.
 
 [Unreleased]: https://github.com/ogaude/emeans-langchain/compare/v0.1.0...HEAD

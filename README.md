@@ -100,7 +100,7 @@ The retrieved documents are split into `top_n` clusters (`num_clusters`), each c
 contributes its document most similar to the query (`docs_per_cluster=1`), and the result is
 ordered by cosine similarity to the query. Each document gets `emeans_cluster_id` and
 `emeans_query_similarity` metadata. Retrieval sizes are small, so this runs on the CPU (about
-6 to 20 ms per query for 20 to 100 documents on a 10-core desktop CPU; see [BENCHMARKS.md](https://github.com/ogaude/emeans-langchain/blob/main/BENCHMARKS.md)).
+5.5 to 19 ms per query for 20 to 100 documents on a 10-core desktop CPU; see [BENCHMARKS.md](https://github.com/ogaude/emeans-langchain/blob/main/BENCHMARKS.md)).
 
 `ContextualCompressionRetriever` now lives in `langchain-classic`; this package only depends
 on `langchain-core`.
@@ -150,16 +150,16 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
   ([BENCHMARKS.md](https://github.com/ogaude/emeans-langchain/blob/main/BENCHMARKS.md)), 0.92 found 66% of the chunks sharing at least 80% of their text with an
   earlier one, with 98% of drops sharing at least half their text; 0.95 found 32%.
 - Blocking is for large batches. On that 20k-chunk corpus, exact comparison
-  (`num_clusters=1, max_cluster_size=10**9`) took 0.6 s against 1.5 to 1.6 s for blocking on the
-  CPU, and recalled more (66% against 62% with 1 neighbour and 64% with 2). With e-means on an
-  RX 9060 XT, blocking took 0.35 to 0.38 s (e-means 43 to 56 ms against 1.2 s on the CPU) with
-  about the same recall. On 100k
-  synthetic vectors, blocking took 2.4 to 5.7 s on a 10-core CPU and 0.46 to 0.84 s with the GPU,
-  with 99% recall. On 1M vectors it took 41 to 100 s on the CPU, of which e-means training was 27
-  to 67 s, and 3.9 to 9 s with the GPU (e-means 0.7 to 1.8 s in fp32, 0.15 to 0.5 s in bf16/fp16,
-  same recall). With a GPU, the duplicate check's similarity products run there too; the leader
-  rule itself and input normalisation stay on the CPU. These timings use `neighbor_clusters=1`;
-  the default of 2 costs 0 to 12% more.
+  (`num_clusters=1, max_cluster_size=10**9`) took 0.6 s against 1.4 s for blocking on the CPU,
+  and recalled more (66% against 62% with 1 neighbour and 64% with 2). With e-means on an
+  RX 9060 XT, blocking took 0.30 to 0.40 s (e-means 41 to 51 ms against 1.1 s on the CPU) with
+  about the same recall. On 100k synthetic vectors, blocking took 2.3 to 5.6 s on a 10-core CPU
+  and 0.42 to 0.83 s with the GPU, with 99% recall. On 1M vectors it took 38 to 91 s on the CPU,
+  of which e-means training was 25 to 62 s, and 3.6 to 9 s with the GPU (e-means 0.7 to 1.8 s in
+  fp32, 0.14 to 0.5 s in bf16/fp16, same recall). With a GPU, the duplicate check's similarity
+  products run there too; the leader rule itself and input normalisation stay on the CPU. These
+  timings use `neighbor_clusters=1`; the default of 2 costs 3 to 11% more on the synthetic data
+  (CPU and GPU) and is within noise on the real corpus.
 - Recall against the exact comparison (every chunk against every earlier kept chunk), share of its
   drops that blocking also makes:
 
@@ -171,7 +171,7 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
   | 1M synthetic, d=1024 | 96% | 99% | 99.4% |
 
   Missed duplicates are kept, never wrongly dropped. On 1M rows with a GPU, the exact comparison
-  took 3.5 to 6 minutes against 4.9 to 9.5 s for 2 neighbours.
+  took 1.8 to 3.1 minutes against 4.6 to 9.6 s for 2 neighbours.
 
 ## Backends, precision and determinism
 
@@ -186,9 +186,10 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
 - `device="auto"` (default) uses a GPU only when one is visible to torch **and**
   `n × k >= gpu_threshold` (default 1e6: about 10k documents in `sqrt(n)` clusters). Retrieval-
   sized inputs stay on the CPU, where they are faster: on an RX 9060 XT, e-means training in a
-  warm process is 2 to 4× slower on the GPU at `n × k = 1e3`, breaks even near 1e4, is 6 to 7×
-  faster at 1e6 and 19 to 28× faster from 1e7 up. The first GPU fit in a process takes about
-  1.7 s (torch import, HIP start-up; 76 ms on the CPU); raise `gpu_threshold` for one-off
+  warm process is 2 to 3× slower on the GPU at `n × k = 1e3`, 1.4 to 5× faster at 1e4, 7 to 8×
+  faster at 1e6 and 23 to 28× faster from 1e7 up. The first GPU fit in a process takes about
+  1.6 s (torch import, HIP start-up; 75 ms on the CPU), which 1e6 pays back within a few calls;
+  raise `gpu_threshold` for one-off
   scripts on mid-sized batches, or pass `device="cpu"`. `device="cpu"` or `device="cuda"` forces a backend; `"cuda"` also
   means AMD GPUs under ROCm, as in torch. The active backend is logged once (logger
   `emeans_langchain`). If a GPU fit fails under `"auto"`, the CPU runs it instead with a warning.
@@ -203,8 +204,8 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
   batch laws pick very small batches on tiny inputs; without these two settings it found
   noticeably worse partitions on retrieval-sized inputs in my tests.
 - Small CPU fits (`n × k × d <= 2e8`) run faiss single-threaded, scoped to the calling thread:
-  OpenMP start-up cost dominated them (119 ms against 7.5 ms for 50 documents; the backend section
-  of BENCHMARKS.md).
+  OpenMP start-up cost dominates them (75 ms against 7 ms for 50 documents), and larger fits up to
+  `1e9` ran as fast single-threaded (backend section of BENCHMARKS.md).
 - **Determinism**: on the CPU, the same seed and input give bit-identical output (tested).
   On a GPU, emeans-rocm reports bit-identical repeats on an RX 9060 XT for the default Triton
   paths with revival on, but not on every path (PyTorch fallback, some dimensions). Pass

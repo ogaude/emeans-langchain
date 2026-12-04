@@ -346,16 +346,22 @@ def test_gpu_reduced_precision_products_are_verified_on_cpu() -> None:
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("rounding", ["nearest", "truncate"])
-def test_gpu_tf32_products_lose_no_drop(rounding: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Emulated TF32 inputs (10 mantissa bits) on pairs straddling the threshold: the GPU keeps pairs
-    down to ``cut - margin`` and the CPU applies the exact cut, so results equal the FP32 loop."""
+@pytest.mark.parametrize(
+    ("bias", "mask"),
+    [
+        pytest.param(0x1000, 0x1FFF, id="tf32-nearest"),
+        pytest.param(0, 0x1FFF, id="tf32-truncate"),
+        pytest.param(0x8000, 0xFFFF, id="bf16-nearest"),
+    ],
+)
+def test_gpu_reduced_precision_products_lose_no_drop(bias: int, mask: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Emulated reduced-precision inputs (TF32: 10 mantissa bits, bf16: 7) on pairs straddling the
+    threshold: the GPU keeps pairs down to ``cut - margin`` and the CPU applies the exact cut, so
+    results equal the FP32 loop."""
     import torch
 
-    bias = 0x1000 if rounding == "nearest" else 0
-
     def tf32(t: torch.Tensor) -> torch.Tensor:
-        return ((t.contiguous().view(torch.int32) + bias) & ~0x1FFF).view(torch.float32)
+        return ((t.contiguous().view(torch.int32) + bias) & ~mask).view(torch.float32)
 
     tile = core._GpuSims.tile
     init = core._GpuSims.__init__
