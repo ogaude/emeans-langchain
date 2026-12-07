@@ -480,16 +480,16 @@ wheels = [
 
 [[package]]
 name = "emeans-core"
-version = "0.1.0"
+version = "0.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "faiss-cpu" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0b/56/877fe189e9e15ac46baae93b773485baf0b24ef7efa356562c79e84295f3/emeans_core-0.1.0.tar.gz", hash = "sha256:2c4c493e6a417c2c4090ee6e312b5eee0b3b005b652e1ce65c88f24cacedc15c", size = 50005, upload-time = "2026-12-04T22:06:00.847Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f2/18/1b8b2b1f22771423882adde9d1b89cfd054313f5b3ffc8618c0013900bd0/emeans_core-0.2.1.tar.gz", hash = "sha256:871a282fbaec1dfd98e7bf33ca912c6171bb81803a75186b0167655db45d27d3", size = 144397, upload-time = "2026-12-07T16:43:53.977Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1b/2d/757b5a7781190ba791d4b83731d5a78d798e476b4e7e82b04f8cdb1d8948/emeans_core-0.1.0-py3-none-any.whl", hash = "sha256:2c81788f494ea8c876123d86a1663db686ade9f1631dc26b84826e63edb0f350", size = 40337, upload-time = "2026-12-04T22:05:59.584Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/51/1027c65678ee2b931e6c33496e6f0b3503e9f0fc209fff8e05601c8d8cb3/emeans_core-0.2.1-py3-none-any.whl", hash = "sha256:9952ede8102934ca6ce64b3ac65faa12f17c1a92c572089f2c26fb0b26cda30f", size = 81593, upload-time = "2026-12-07T16:43:52.862Z" },
 ]
 
 [package.optional-dependencies]
@@ -547,8 +547,8 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "emeans-core", specifier = ">=0.1,<0.2" },
-    { name = "emeans-core", extras = ["rocm"], marker = "extra == 'rocm'", specifier = ">=0.1,<0.2" },
+    { name = "emeans-core", specifier = ">=0.2.1,<0.3" },
+    { name = "emeans-core", extras = ["rocm"], marker = "extra == 'rocm'", specifier = ">=0.2.1,<0.3" },
     { name = "langchain-classic", marker = "extra == 'examples'", specifier = ">=1.0.0" },
     { name = "langchain-core", specifier = ">=1.0.0,<2.0.0" },
     { name = "numpy", specifier = ">=2.0" },
@@ -585,16 +585,16 @@ test = [
 
 [[package]]
 name = "emeans-rocm"
-version = "0.2.11"
+version = "0.2.13"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "faiss-cpu" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/97/b9/97e7c30c98efba04769c29961eccf102031e89c8885f79f81d4681fd0ff5/emeans_rocm-0.2.11.tar.gz", hash = "sha256:42cbbc4e75adb65213d434f4e9c08d1e25d4bc0de501ede8e40153a8a6451408", size = 233500, upload-time = "2026-12-01T11:06:50.549Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/23/ac/3a2d11c0a02be4ba7f30685d97a018023d0130661352dfd1a5477e303133/emeans_rocm-0.2.13.tar.gz", hash = "sha256:27907470e75580d2f161b5f26d8442c90b302b39314d67c4b892675156568385", size = 276073, upload-time = "2026-12-07T14:02:22.988Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7b/70/7c3be1bca7e3c02a1c1009006d7d893ab5e33e12f15ca29ef3cdea9a5cae/emeans_rocm-0.2.11-py3-none-any.whl", hash = "sha256:8242e9fca50aff3f00e950869d2340ce360a4be1c60e8649effb86e21d8490fc", size = 235243, upload-time = "2026-12-01T11:06:48.897Z" },
+    { url = "https://files.pythonhosted.org/packages/37/fb/9ecbfa7597cdc6dea82f85e007e47937f44efd5bdd18776782923354cac3/emeans_rocm-0.2.13-py3-none-any.whl", hash = "sha256:a8cc0eaee4f626d02a40fa0502e832b3049b991398b328be4a280e360cddf9e8", size = 287097, upload-time = "2026-12-07T14:02:21.487Z" },
 ]
 
 [[package]]

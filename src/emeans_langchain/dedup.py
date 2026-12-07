@@ -83,8 +83,9 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
     """Metadata key holding a precomputed vector; ``None`` disables the lookup."""
     embedding_cache: EmbeddingCache | None = None
     """Optional cache of embeddings keyed by text."""
-    device: Literal["auto", "cpu", "cuda"] = "auto"
-    """Where e-means trains: ``"cpu"``, ``"cuda"`` (any torch GPU, ROCm included) or ``"auto"``."""
+    device: Literal["auto", "cpu", "gpu", "rocm", "cuda"] = "auto"
+    """Where e-means trains: ``"auto"``, ``"cpu"``, ``"gpu"`` (any GPU torch sees), ``"rocm"`` (AMD only) or ``"cuda"``
+    (any GPU for now; deprecated on AMD GPUs, use ``"gpu"``)."""
     precision: Literal["fp32", "bf16", "fp16"] = "fp32"
     """Training precision on a GPU (CPU is always FP32). Duplicate decisions are always FP32."""
     nepochs: float | None = None

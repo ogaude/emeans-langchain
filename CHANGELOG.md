@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `device="gpu"` (any GPU torch sees) and `device="rocm"` (an AMD GPU only), in the three components.
+
+### Changed
+
+- Requires `emeans-core>=0.2.1,<0.3` (was `>=0.1,<0.2`), also for `[rocm]`. See the
+  [emeans-core changelog](https://github.com/ogaude/emeans-core/blob/main/CHANGELOG.md) for what it
+  brings, among others: GPU cluster labels stay FP32 when the application enables TF32 products,
+  and the reason is given when a GPU cannot be used.
+- Under `device="auto"`, a run whose estimated GPU memory exceeds the free memory goes to the CPU
+  before it starts (with `[rocm]`; stock faiss gives no estimate).
+- A GPU `device` without a usable GPU now also raises for small dedup inputs, which are compared on
+  the CPU without clustering (the device was ignored there).
+
+### Deprecated
+
+- `device="cuda"` on an AMD GPU: it still works, with one `FutureWarning` per process. Use `"gpu"`.
+
 ## [0.1.3] - 2026-12-04
 
 ### Removed

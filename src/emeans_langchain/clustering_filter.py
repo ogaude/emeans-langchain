@@ -95,8 +95,9 @@ class EMeansClusteringFilter(BaseDocumentTransformer, BaseModel):
     """Metadata key holding a precomputed vector to reuse instead of re-embedding; ``None`` disables."""
     embedding_cache: EmbeddingCache | None = None
     """Optional cache of embeddings keyed by text."""
-    device: Literal["auto", "cpu", "cuda"] = "auto"
-    """``"cpu"``, ``"cuda"`` (any torch GPU, ROCm included) or ``"auto"`` (GPU only above ``gpu_threshold``)."""
+    device: Literal["auto", "cpu", "gpu", "rocm", "cuda"] = "auto"
+    """``"auto"`` (GPU only above ``gpu_threshold``), ``"cpu"``, ``"gpu"`` (any GPU torch sees), ``"rocm"``
+    (AMD only) or ``"cuda"`` (any GPU for now; deprecated on AMD GPUs, use ``"gpu"``)."""
     precision: Literal["fp32", "bf16", "fp16"] = "fp32"
     """Training precision on the GPU. The CPU backend always runs FP32."""
     nepochs: float | None = None

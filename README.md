@@ -27,7 +27,7 @@ different k-means. The clustering backend and the duplicate check come from
 A GPU is optional, and needs a GPU build of torch that you install first:
 
 ```bash
-# AMD GPU (ROCm): install a ROCm build of torch first, then the emeans-rocm port.
+# AMD GPU (ROCm): install a ROCm build of torch first, then the [rocm] extra.
 # Example for an RX 9060-series card (gfx1200) on ROCm 10.1; see the emeans-rocm README for other targets.
 pip install --extra-index-url https://stable.repo.amd.com/rocm/whl-next/ "torch[device-gfx1200]==2.14.0+rocm10.1.0"
 pip install "emeans-langchain[rocm]"
@@ -36,10 +36,10 @@ pip install "emeans-langchain[rocm]"
 pip install emeans-langchain
 ```
 
-`[rocm]` adds `emeans-rocm` (AMD kernels through Triton, through `emeans-core[rocm]`) and does not
-install torch. There is no extra that installs torch: `pip install torch` without an index URL takes
-the PyPI wheel (a CUDA build on Linux x86-64, never ROCm), so pick the torch build for your GPU
-yourself. torch and emeans-rocm are detected when the backend first runs.
+`[rocm]` is `emeans-core[rocm]`: emeans-core installs and drives the AMD engine (`emeans-rocm`, Triton
+kernels); this package never calls it directly. The extra does not install torch.
+There is no extra that installs torch: `pip install torch` without an index URL takes the PyPI wheel (a CUDA build on Linux x86-64, never ROCm), so pick the torch build for your GPU
+yourself. emeans-core detects torch and the GPU engine when the backend first runs.
 
 **Supported GPUs**: AMD through ROCm, as covered by emeans-rocm (RX 9000 / gfx120x tested by
 emeans-rocm; other targets compile-checked there). NVIDIA through CUDA uses upstream faiss
@@ -194,8 +194,9 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
   documents: in the CPU-only run (started 2026-12-04 15:32 UTC), the CPU was also faster at 1.1e4
   for d=384 (30.0 ms against the GPU's 35.0 ms). The first GPU fit in a process takes about 1.6 s
   (torch import, HIP start-up; 75 ms on the CPU in the same run): raise
-  `gpu_threshold` for one-off scripts on mid-sized batches, or pass `device="cpu"`. `device="cpu"` or `device="cuda"` forces a backend; `"cuda"` also
-  means AMD GPUs under ROCm, as in torch. The active backend is logged once (logger
+  `gpu_threshold` for one-off scripts on mid-sized batches, or pass `device="cpu"`. `device="cpu"` or `device="gpu"` (any GPU torch
+  sees) forces a backend, and `device="rocm"` asks for an AMD GPU only. `"cuda"` still means any GPU,
+  but is deprecated on AMD GPUs (one `FutureWarning`): use `"gpu"`. The active backend is logged once (logger
   `emeans_core`). If a GPU fit fails under `"auto"`, the CPU runs it instead with a warning.
 - `precision` only affects GPU training. Cluster labels always come from an FP32 assignment, and
   every duplicate decision is an FP32 cosine similarity.
@@ -220,7 +221,7 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
   documents ran 1.07 to 2.95× slower in the BENCHMARKS.md backend table (torch and faiss each
   load their own OpenMP runtime); `import faiss` before `import torch` avoided it, in a check not
   recorded in BENCHMARKS.md. emeans-core also imports torch itself, when it is installed, with
-  `device="cuda"` or with `device="auto"` once `n × k >= gpu_threshold`; `device="cpu"` does not.
+  a GPU `device` or with `device="auto"` once `n × k >= gpu_threshold`; `device="cpu"` does not.
 - **Determinism**: on the CPU, the same seed and input give bit-identical output (tested).
   On a GPU, emeans-rocm reports bit-identical repeats on an RX 9060 XT for the default Triton
   paths with revival on, but not on every path (PyTorch fallback, some dimensions). Pass
