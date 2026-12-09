@@ -153,13 +153,13 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
 - The threshold depends on the embedding model: 0.92 is a starting point, check it with
   `mode="report"` on your data. On overlapping book chunks embedded with bge-small
   ([BENCHMARKS.md](https://github.com/ogaude/emeans-langchain/blob/main/BENCHMARKS.md), emeans-langchain 0.1.0), an exact comparison at 0.92 found 66% of the chunks
-  sharing at least 80% of their text with an earlier one (64% with the default blocking), with 98%
+  sharing at least 80% of their text with an earlier one (64% with blocking and 2 neighbours, the default number), with 98%
   of drops sharing at least half their text; 0.95 found 32%.
 - Blocking is for large batches (figures from emeans-langchain 0.1.0; the real-corpus blocking runs
   use `max_cluster_size=1024`). On that 20k-chunk corpus, exact comparison
   (`num_clusters=1, max_cluster_size=10**9`) took 0.6 s against 1.4 s for blocking on the CPU,
   and recalled more (66% against 62% with 1 neighbour and 64% with 2). With e-means on an
-  RX 9060 XT, blocking took 0.30 to 0.36 s (e-means 41 to 50 ms against 1.1 s on the CPU) with
+  RX 9060 XT, blocking took 0.30 to 0.40 s (e-means 41 to 50 ms against 1.1 s on the CPU) with
   about the same recall. On 100k synthetic vectors, blocking took 2.3 to 5.6 s on a 10-core CPU
   and 0.42 to 0.83 s with the GPU, with 99% recall. On 1M vectors it took 38 to 91 s on the CPU,
   of which e-means training was 25 to 62 s, and 3.6 to 9 s with the GPU (e-means 0.7 to 1.8 s in
@@ -192,7 +192,7 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
 
 - `device="auto"` (default) uses a GPU only when one is visible to torch **and**
   `n × k >= gpu_threshold` (default 1e6: about 10k documents in `sqrt(n)` clusters), so
-  retrieval-sized inputs stay on the CPU. A GPU step whose estimated memory exceeds the free GPU
+  retrieval-sized inputs stay on the CPU. Under `"auto"`, a GPU step whose estimated memory exceeds the free GPU
   memory runs on the CPU instead: clustering with `[rocm]` (stock faiss gives no estimate), the
   dedup check and its neighbour-cluster lookup with either engine. On an RX 9060 XT, in a warm
   process, the GPU's speed-up over the CPU fits of the same run was 0.29 to 0.48× at
@@ -220,13 +220,13 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
   (mean ARI 0.87 to 0.99 against 0.97 to 1.00). The k-means++ seeding gives most of the gain
   (BENCHMARKS.md, small-input defaults section).
 - Small CPU fits (`n × k × d <= 2e8`) run faiss single-threaded, scoped to the calling thread:
-  OpenMP start-up cost dominates them (50 to 200 rows took 7.2 to 14.1 ms single-threaded against
-  19.6 to 117.1 ms with OpenMP). Up to that limit, single-threaded fits were faster in the CPU-only
+  OpenMP start-up cost dominates them (in the CPU-only run, 50 to 200 rows took 7.2 to 14.1 ms
+  single-threaded against 19.6 to 101.9 ms with OpenMP). Up to that limit, single-threaded fits were faster in the CPU-only
   run; in the run that had imported torch first, OpenMP was faster only at 2,000 rows, by 5%
   (emeans-core 0.2.0, backend section of [emeans-core's BENCHMARKS.md](https://github.com/ogaude/emeans-core/blob/main/BENCHMARKS.md)).
 - **Import faiss before torch** if your application loads torch (local Hugging Face embeddings,
   for instance) before the first fit: with torch imported first, CPU fits of 500 to 5,000
-  documents ran 1.10 to 2.48× slower in all but one case (0.91×) in the backend table of
+  documents ran 1.10 to 2.48× slower in all but one case (0.91×; bounds rounded outward) in the backend table of
   [emeans-core's BENCHMARKS.md](https://github.com/ogaude/emeans-core/blob/main/BENCHMARKS.md) (torch and faiss each load their own OpenMP runtime);
   `import faiss` before `import torch` avoided it, in a check not recorded there. emeans-core also
   imports torch itself, when it is installed, with a GPU `device` or with `device="auto"` once

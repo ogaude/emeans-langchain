@@ -37,7 +37,8 @@ METHODOLOGY = """\
 Every result here was recorded with emeans-langchain 0.1.0 (the small-input defaults section: 0.1.1)
 and emeans-rocm 0.2.11, before the engine moved to emeans-core. From 0.2.0 this package runs on
 emeans-core 0.2.4 or later, whose own BENCHMARKS.md re-runs the engine workloads (dedup on synthetic
-vectors, the backend, the small-input defaults) with emeans-core 0.2.0. Changes since that matter
+vectors, the backend, the small-input defaults) with emeans-core 0.2.0 code (pre-release
+commits; see its BENCHMARKS.md). Changes since that matter
 here: fp16 GPU training no longer keeps a float32 copy on the GPU, so its peak VRAM is lower (at
 1,000,000 x 1024, 3.97 GiB instead of 5.83); the first GPU fit of a process takes about 0.23 s
 longer (GPU selection); emeans-core imports faiss before torch when it loads torch itself; and
@@ -553,6 +554,7 @@ def render(records: list[dict[str, Any]]) -> str:
         "",
         "```bash",
         "uv sync --group bench --inexact  # keeps a GPU torch build installed",
+        'uv pip install -e ".[rocm]"       # AMD only: the engine the recorded cuda columns used',
         "uv run --no-sync python benchmarks/run.py --alias <your-host-alias> --device cpu all",
         '# on a GPU machine (ROCm or CUDA torch installed; on AMD, one FutureWarning for device="cuda"):',
         "uv run --no-sync python benchmarks/run.py --alias <alias> --device cuda --precisions fp32,bf16,fp16 \\",
