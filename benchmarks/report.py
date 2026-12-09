@@ -32,10 +32,24 @@ REAL_CONFIGS = (
 NEIGHBOURS = (0, 1, 2)
 
 METHODOLOGY = """\
+## Where these results come from
+
+Every result here was recorded with emeans-langchain 0.1.0 (the small-input defaults section: 0.1.1)
+and emeans-rocm 0.2.11, before the engine moved to emeans-core. From 0.2.0 this package runs on
+emeans-core 0.2.4 or later, whose own BENCHMARKS.md re-runs the engine workloads (dedup on synthetic
+vectors, the backend, the small-input defaults) with emeans-core 0.2.0. Changes since that matter
+here: fp16 GPU training no longer keeps a float32 copy on the GPU, so its peak VRAM is lower (at
+1,000,000 x 1024, 3.97 GiB instead of 5.83); the first GPU fit of a process takes about 0.23 s
+longer (GPU selection); emeans-core imports faiss before torch when it loads torch itself; and
+duplicate pairs near the threshold are decided in float64 (emeans-core 0.2.4). The `cuda` columns
+were run with `device="cuda"`; from 0.2.0, use `device="gpu"` (`"cuda"` is deprecated on AMD GPUs).
+
 ## Methodology
 
 - **Timing**: `time.perf_counter_ns`; warm-up runs are excluded, then at least 5 timed repeats
   (50 queries for the reranker). Tables show the median, with p95 / min / stdev in the raw JSONL.
+  Exceptions: the exact baseline of the synthetic dedup is timed once, and the first-fit table
+  times 5 fresh processes.
 - **GPU**: the GPU is synchronised before a timer stops. *End-to-end* includes host-to-device
   transfer and the duplicate check (its similarity products on the GPU, the leader rule on the
   CPU); *compute* is e-means training alone as measured by
@@ -49,7 +63,9 @@ METHODOLOGY = """\
 - **Platform**: every JSONL line carries the sanitised manifest from `collect_env()` (OS, CPU,
   RAM, GPU, driver, ROCm/HIP, library versions, BLAS, git SHA, allowlisted environment
   variables). Hosts are identified by an alias only.
-- Duplicate decisions are always FP32 cosine similarities, whatever precision e-means trains in.
+- Duplicate decisions use FP32 vectors whatever precision e-means trains in; in these runs they
+  were FP32 cosine similarities (emeans-core 0.2.4 and later decide pairs near the threshold in
+  float64).
 """
 
 
@@ -199,7 +215,8 @@ def dedup_synth(records: list[dict[str, Any]]) -> list[str]:
         "Verdict per reduced precision (GPU; safe = recall within 1 point and precision within 0.1 point "
         "of GPU FP32, inertia within 1% of the FP32 CPU fit). ARI is near 0 for every GPU run, FP32 "
         "included: these random vectors have no cluster structure, so equally good fits label points "
-        "differently.",
+        "differently. On the GPU, FP32 and the reduced precisions come from two runs of the same code "
+        "on the same machine.",
         "",
     ]
     out += ["| n | d | bf16 | fp16 |", "|---|---|---|---|"]
@@ -269,7 +286,8 @@ def dedup_real(records: list[dict[str, Any]]) -> list[str]:
             "with an earlier chunk. *Precision* counts drops whose absorber shares >= 80% of the text; "
             "*loose precision* >= 50%. Repeated passages inside a book (refrains, headings) count as false "
             "positives here, so precision is a lower bound. *Found* is the share of the exact configuration's "
-            "drops that the configuration also makes."
+            "drops that the configuration also makes. The blocked configurations use `max_cluster_size=1024` "
+            "(the default is 4,096). The exact configuration does not cluster: its `cuda` rows ran on the CPU."
         )
     out += [""] + (_platforms(rows) or ["- no results yet"]) + [""]
     out += [
@@ -331,7 +349,8 @@ def clustering_filter(records: list[dict[str, Any]]) -> list[str]:
         "embedding lookups from an in-memory table.",
         "",
     ]
-    out += (_platforms(rows) or ["- no results yet"]) + [""]
+    platforms_at = len(out)
+    shown: list[dict[str, Any]] = []
     out += [
         "| n | k | emeans-langchain | langchain-community (sklearn) | clusters covered (ours / theirs) | "
         "ARI ours-sklearn | ARI ours-truth | ARI sklearn-truth |",
@@ -343,6 +362,7 @@ def clustering_filter(records: list[dict[str, Any]]) -> list[str]:
             rows, n=n, num_clusters=k, implementation="langchain-community EmbeddingsClusteringFilter (sklearn KMeans)"
         )
         a = _latest(agree, n=n, num_clusters=k)
+        shown += [r for r in (ours, theirs, a) if r is not None]
         cover = (
             f"{(ours or {}).get('quality', {}).get('clusters_covered', '-')} / "
             f"{(theirs or {}).get('quality', {}).get('clusters_covered', '-')}"
@@ -353,6 +373,7 @@ def clustering_filter(records: list[dict[str, Any]]) -> list[str]:
             for key in ("ari_emeans_vs_sklearn", "ari_emeans_vs_truth", "ari_sklearn_vs_truth")
         ]
         out.append(f"| {n:,} | {k} | {_ms(ours)} | {_ms(theirs)} | {cover} | " + " | ".join(ari) + " |")
+    out[platforms_at:platforms_at] = [*(_platforms(shown) or ["- no results yet"]), ""]
     return out
 
 
@@ -369,7 +390,8 @@ def _torch_first_note(mid: list[float], large: list[float], cpu_runs: set[str]) 
         "Two CPU columns, from two kinds of run on the same machine. *CPU-only run*: a process that did "
         "not import torch. *GPU run*: the CPU fits of the run that also timed the GPU, in a process that had "
         "imported torch (for the platform manifest) before faiss. Torch and faiss each load their own "
-        "OpenMP runtime."
+        "OpenMP runtime. emeans-core 0.2 imports faiss first when it loads torch itself, so only an "
+        "application that imports torch first is now in the GPU run's situation."
     )
     if cpu_runs:
         text += " The CPU-only columns show the run started " + " and ".join(_utc(r) for r in sorted(cpu_runs)) + "."
@@ -378,6 +400,7 @@ def _torch_first_note(mid: list[float], large: list[float], cpu_runs: set[str]) 
         low, high = math.floor(100 * min(mid)) / 100, math.ceil(100 * max(mid)) / 100
         text += (
             f" In this table, CPU fits of 500 to 5,000 rows were {low:.2f} to {high:.2f}x slower "
+            "(bounds rounded outward) "
             f"in the GPU run, and from 10,000 rows on the two were within {math.ceil(100 * spread)}% either way."
         )
     text += (
@@ -405,7 +428,8 @@ def backend(records: list[dict[str, Any]]) -> list[str]:
     out = [
         "## Backend: CPU against GPU, first call, threads",
         "",
-        "e-means fit alone (`_backend.fit`, fp32, spherical, `k = round(sqrt(n))`, default `init` and "
+        "e-means fit alone (`emeans_langchain._backend.fit` in 0.1.0, now `emeans_core.fit`; "
+        "fp32, spherical, `k = round(sqrt(n))`, default `init` and "
         '`nepochs`), warm process. This is what the `device="auto"` threshold (`n * k >= 1e6`) is '
         "chosen from. Up to `n * k = 1e7` the defaults seed with k-means++ and run 20 epochs, above it "
         "e-means' sampled seeds and 5 epochs: hence the faster fits at 50,000 rows than at 20,000.",
@@ -442,7 +466,12 @@ def backend(records: list[dict[str, Any]]) -> list[str]:
             if _latest(group, n=record["params"]["n"], threads=record["params"]["threads"]) is record:
                 cpu_runs.add(_run_key(record))
     out[note_at:note_at] = [*_torch_first_note(mid, large, cpu_runs), ""]
-    out += ["", "First fit in a fresh process (imports, backend and GPU start-up; median of 5 processes):", ""]
+    out += [
+        "",
+        "First fit in a fresh process (imports, backend and GPU start-up; median of 5 processes). "
+        "With emeans-core 0.2, the first GPU fit adds about 0.23 s for GPU selection:",
+        "",
+    ]
     out += ["| device | run | n | k | first fit | second fit |", "|---|---|---|---|---|---|"]
     latest_cold = {r["params"]["device"]: r for r in cold if r.get("status") == "ok"}
     for record in latest_cold.values():
@@ -478,7 +507,8 @@ def init_quality(records: list[dict[str, Any]]) -> list[str]:
         'Partition quality of the small-input defaults (`init="auto"`: k-means++, `nepochs=None`: 20 '
         "epochs, used when `n * k <= 1e7`), measured here for `n * k` up to 3.3e4. Noisy "
         "clusters of equal size around random unit centres (d=384, per-dimension noise `spread`, "
-        "normalised), `_backend.fit` on the CPU, FP32, spherical, 30 data and fit seeds per case. "
+        "normalised), `emeans_langchain._backend.fit` (now `emeans_core.fit`) on the CPU, FP32, spherical, "
+        "30 data and fit seeds per case. "
         "Inertia is the mean `1 - cosine` to the assigned centroid (lower is better; the change is the "
         "mean per-seed change against the default); ARI is against the true clusters; *worse* counts "
         "the seeds where the setting's inertia is higher than the default's.",
@@ -523,12 +553,16 @@ def render(records: list[dict[str, Any]]) -> str:
         "",
         "```bash",
         "uv sync --group bench --inexact  # keeps a GPU torch build installed",
-        "python benchmarks/run.py --alias <your-host-alias> --device cpu all",
-        "# on a GPU machine (ROCm or CUDA torch installed):",
-        "python benchmarks/run.py --alias <alias> --device cuda --precisions fp32,bf16,fp16 \\",
-        "    dedup-synth dedup-real rerank backend",
-        "python benchmarks/report.py",
+        "uv run --no-sync python benchmarks/run.py --alias <your-host-alias> --device cpu all",
+        '# on a GPU machine (ROCm or CUDA torch installed; on AMD, one FutureWarning for device="cuda"):',
+        "uv run --no-sync python benchmarks/run.py --alias <alias> --device cuda --precisions fp32,bf16,fp16 \\",
+        "    dedup-real rerank",
+        "uv run --no-sync python benchmarks/report.py",
         "```",
+        "",
+        "`all` runs `dedup-real`, `rerank` and `filter`. The engine workloads (dedup on synthetic vectors, "
+        "the backend, the small-input defaults) now run in emeans-core's `benchmarks/`; their records here "
+        "are kept from emeans-langchain 0.1.0 and 0.1.1.",
         "",
     ]
     return "\n".join(lines)
