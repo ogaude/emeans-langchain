@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "emeans-langchain"
-version = "0.1.3"
+version = "0.2.0"
 description = "LangChain document transformers and a diversity compressor built on e-means k-means (CPU, optional ROCm/CUDA GPU)"
 readme = "README.md"
 license = "MIT"

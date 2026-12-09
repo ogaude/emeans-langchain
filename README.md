@@ -11,7 +11,7 @@ for large ingestion batches.
 | `EMeansDiversityCompressor` | `BaseDocumentCompressor` | Diversity reranker for `ContextualCompressionRetriever`: best documents from different clusters |
 | `EMeansDedupTransformer` | `BaseDocumentTransformer` | Ingest-time near-duplicate chunk removal, with an audit report and incremental ingestion |
 
-Status: alpha (0.1.3). The package name follows my other e-means integrations
+Status: alpha (0.2.0). The package name follows my other e-means integrations
 ([emeans-haystack](https://github.com/ogaude/emeans-haystack),
 [emeans-dify](https://github.com/ogaude/emeans-dify)) rather than `langchain-<provider>`.
 
