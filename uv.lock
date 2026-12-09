@@ -480,16 +480,16 @@ wheels = [
 
 [[package]]
 name = "emeans-core"
-version = "0.1.0"
+version = "0.2.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "faiss-cpu" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0b/56/877fe189e9e15ac46baae93b773485baf0b24ef7efa356562c79e84295f3/emeans_core-0.1.0.tar.gz", hash = "sha256:2c4c493e6a417c2c4090ee6e312b5eee0b3b005b652e1ce65c88f24cacedc15c", size = 50005, upload-time = "2026-12-04T22:06:00.847Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c7/3a/bd25509fa1063bec33c352715abfaf6b12b6807a10c0746daca41b3be640/emeans_core-0.2.5.tar.gz", hash = "sha256:4bd1227951fe54b1d511e2deeb168500d4177c71ffd0268a3170f7c13220d782", size = 192910, upload-time = "2026-12-09T14:43:19.821Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1b/2d/757b5a7781190ba791d4b83731d5a78d798e476b4e7e82b04f8cdb1d8948/emeans_core-0.1.0-py3-none-any.whl", hash = "sha256:2c81788f494ea8c876123d86a1663db686ade9f1631dc26b84826e63edb0f350", size = 40337, upload-time = "2026-12-04T22:05:59.584Z" },
+    { url = "https://files.pythonhosted.org/packages/a1/02/6041d8bd1f413ce31d81cb7ca12c17326d2df5d6ea073335e5bd1f59d106/emeans_core-0.2.5-py3-none-any.whl", hash = "sha256:01a8ec771d98acc0adac8b41222a4c1e81be6f6c1b612b2f0b536a00cd25f36b", size = 106175, upload-time = "2026-12-09T14:43:18.26Z" },
 ]
 
 [package.optional-dependencies]
@@ -499,7 +499,7 @@ rocm = [
 
 [[package]]
 name = "emeans-langchain"
-version = "0.1.3"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "emeans-core" },
@@ -547,8 +547,8 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "emeans-core", specifier = ">=0.1,<0.2" },
-    { name = "emeans-core", extras = ["rocm"], marker = "extra == 'rocm'", specifier = ">=0.1,<0.2" },
+    { name = "emeans-core", specifier = ">=0.2.4,<0.3" },
+    { name = "emeans-core", extras = ["rocm"], marker = "extra == 'rocm'", specifier = ">=0.2.4,<0.3" },
     { name = "langchain-classic", marker = "extra == 'examples'", specifier = ">=1.0.0" },
     { name = "langchain-core", specifier = ">=1.0.0,<2.0.0" },
     { name = "numpy", specifier = ">=2.0" },
@@ -585,16 +585,16 @@ test = [
 
 [[package]]
 name = "emeans-rocm"
-version = "0.2.11"
+version = "0.2.16"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "faiss-cpu" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/97/b9/97e7c30c98efba04769c29961eccf102031e89c8885f79f81d4681fd0ff5/emeans_rocm-0.2.11.tar.gz", hash = "sha256:42cbbc4e75adb65213d434f4e9c08d1e25d4bc0de501ede8e40153a8a6451408", size = 233500, upload-time = "2026-12-01T11:06:50.549Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c3/c1/c8f43ed60ba506d89321729d6852db7b291bcefb940d4949685e07ba0ae6/emeans_rocm-0.2.16.tar.gz", hash = "sha256:6474e090a1385c9bd3ed60b326ed270bba44ec681540db5685cc9498c0999a6d", size = 283023, upload-time = "2026-12-09T09:38:34.933Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7b/70/7c3be1bca7e3c02a1c1009006d7d893ab5e33e12f15ca29ef3cdea9a5cae/emeans_rocm-0.2.11-py3-none-any.whl", hash = "sha256:8242e9fca50aff3f00e950869d2340ce360a4be1c60e8649effb86e21d8490fc", size = 235243, upload-time = "2026-12-01T11:06:48.897Z" },
+    { url = "https://files.pythonhosted.org/packages/dd/c4/0fe8c8785e6bd96fc67e68e59c24a5a1a73d7d5fff97a210f1a8a21a3f3b/emeans_rocm-0.2.16-py3-none-any.whl", hash = "sha256:51106825d904dd51774f42967e8833625e6fe15fc55fdf4e87959fea81fb1e53", size = 293532, upload-time = "2026-12-09T09:38:33.606Z" },
 ]
 
 [[package]]

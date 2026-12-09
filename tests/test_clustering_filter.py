@@ -8,7 +8,12 @@ import pytest
 from langchain_core.documents import Document
 from sklearn.metrics import adjusted_rand_score
 
-from emeans_langchain import EmbeddingCache, EMeansClusteringFilter
+from emeans_langchain import (
+    EmbeddingCache,
+    EMeansClusteringFilter,
+    EMeansDedupTransformer,
+    EMeansDiversityCompressor,
+)
 from emeans_langchain.clustering_filter import select_closest
 from tests.conftest import KeyedEmbeddings, blobs, make_docs
 
@@ -146,6 +151,27 @@ def test_invalid_parameters() -> None:
         EMeansClusteringFilter(embeddings=KeyedEmbeddings(), num_clusters=0)
     with pytest.raises(ValueError):
         EMeansClusteringFilter(embeddings=KeyedEmbeddings(), device="tpu")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("device", ["auto", "cpu", "gpu", "rocm", "cuda"], ids="device={}".format)
+def test_device_names_accepted(device: str) -> None:
+    assert EMeansClusteringFilter(embeddings=KeyedEmbeddings(), device=device).device == device
+    assert EMeansDedupTransformer(device=device).device == device
+    assert EMeansDiversityCompressor(device=device).device == device
+
+
+@pytest.mark.gpu
+@pytest.mark.filterwarnings("error::FutureWarning")
+def test_gpu_device_runs_without_deprecation_warning() -> None:
+    x = blobs(5, 12, dim=32, seed=3)
+    docs, emb = make_docs(x)
+    on_cpu, on_gpu = (
+        EMeansClusteringFilter(embeddings=emb, num_clusters=5, num_closest=1, device=device).transform_documents(docs)
+        for device in ("cpu", "gpu")
+    )
+    assert sorted(_texts(on_gpu)) == sorted(_texts(on_cpu))
+    report = EMeansDedupTransformer(num_clusters=5, max_cluster_size=20, device="gpu").find_duplicates_vectors(x)
+    assert report.kept
 
 
 # ---------------------------------------------------------------- metadata, reuse, determinism

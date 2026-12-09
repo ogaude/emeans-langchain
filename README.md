@@ -11,7 +11,7 @@ for large ingestion batches.
 | `EMeansDiversityCompressor` | `BaseDocumentCompressor` | Diversity reranker for `ContextualCompressionRetriever`: best documents from different clusters |
 | `EMeansDedupTransformer` | `BaseDocumentTransformer` | Ingest-time near-duplicate chunk removal, with an audit report and incremental ingestion |
 
-Status: alpha (0.1.3). The package name follows my other e-means integrations
+Status: alpha (0.2.0). The package name follows my other e-means integrations
 ([emeans-haystack](https://github.com/ogaude/emeans-haystack),
 [emeans-dify](https://github.com/ogaude/emeans-dify)) rather than `langchain-<provider>`.
 
@@ -27,7 +27,7 @@ different k-means. The clustering backend and the duplicate check come from
 A GPU is optional, and needs a GPU build of torch that you install first:
 
 ```bash
-# AMD GPU (ROCm): install a ROCm build of torch first, then the emeans-rocm port.
+# AMD GPU (ROCm): install a ROCm build of torch first, then the [rocm] extra.
 # Example for an RX 9060-series card (gfx1200) on ROCm 10.1; see the emeans-rocm README for other targets.
 pip install --extra-index-url https://stable.repo.amd.com/rocm/whl-next/ "torch[device-gfx1200]==2.14.0+rocm10.1.0"
 pip install "emeans-langchain[rocm]"
@@ -36,16 +36,17 @@ pip install "emeans-langchain[rocm]"
 pip install emeans-langchain
 ```
 
-`[rocm]` adds `emeans-rocm` (AMD kernels through Triton, through `emeans-core[rocm]`) and does not
-install torch. There is no extra that installs torch: `pip install torch` without an index URL takes
-the PyPI wheel (a CUDA build on Linux x86-64, never ROCm), so pick the torch build for your GPU
-yourself. torch and emeans-rocm are detected when the backend first runs.
+`[rocm]` is `emeans-core[rocm]`: emeans-core installs and drives the AMD engine (`emeans-rocm`, Triton
+kernels); this package never calls it directly. The extra does not install torch.
+There is no extra that installs torch: `pip install torch` without an index URL takes the PyPI wheel (a CUDA build on Linux x86-64, never ROCm), so pick the torch build for your GPU
+yourself. emeans-core detects torch and the GPU engine when the backend first runs.
 
 **Supported GPUs**: AMD through ROCm, as covered by emeans-rocm (RX 9000 / gfx120x tested by
 emeans-rocm; other targets compile-checked there). NVIDIA through CUDA uses upstream faiss
-e-means, which supports it, but **this package has not been tested on an NVIDIA GPU**. The GPU
-tests (in emeans-core, which holds the GPU code) and the GPU columns in [BENCHMARKS.md](https://github.com/ogaude/emeans-langchain/blob/main/BENCHMARKS.md) were run on an AMD Radeon RX 9060 XT
-(gfx1200) with torch 2.14 for ROCm 10.1 and emeans-rocm 0.2.11.
+e-means, which supports it, but **this package has not been tested on an NVIDIA GPU**. GPU runs
+use an AMD Radeon RX 9060 XT (gfx1200) with torch 2.14 for ROCm 10.1: this package's tests passed there
+with emeans-core 0.2.5 and emeans-rocm 0.2.16, and the GPU columns in [BENCHMARKS.md](https://github.com/ogaude/emeans-langchain/blob/main/BENCHMARKS.md) were measured
+with emeans-langchain 0.1.0 and emeans-rocm 0.2.11.
 
 ## Examples
 
@@ -129,7 +130,7 @@ dedup = EMeansDedupTransformer(
 ```
 
 How it works: e-means splits the batch into `round(sqrt(n))` clusters (blocking). Each chunk is
-compared, in FP32 cosine similarity, with the chunks already kept in its own cluster and in the
+compared, by cosine similarity of FP32 vectors, with the chunks already kept in its own cluster and in the
 `neighbor_clusters=2` nearest other clusters; at or above `threshold` it is dropped and the kept
 chunk records it in `metadata["emeans_duplicates"]` (index, id, source, score). Every drop is a
 verified pair above the threshold; a duplicate whose partner falls in a cluster that is not
@@ -145,7 +146,7 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
 - `find_duplicates_vectors(matrix)` deduplicates a precomputed matrix without `Document` objects.
 - `reference=`: a `VectorStore` is queried with `similarity_search_by_vector` (`reference_k=4`
   neighbours per chunk); the neighbours are re-embedded (or read from
-  `metadata["embedding"]`) so that the same FP32 cosine threshold applies. With a large batch this
+  `metadata["embedding"]`) so that the same cosine threshold applies. With a large batch this
   makes one store query per chunk. `ReferenceVectors` is checked in memory with the same blocking.
 - The threshold depends on the embedding model: 0.92 is a starting point, check it with
   `mode="report"` on your data. On overlapping book chunks embedded with bge-small
@@ -194,11 +195,13 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
   documents: in the CPU-only run (started 2026-12-04 15:32 UTC), the CPU was also faster at 1.1e4
   for d=384 (30.0 ms against the GPU's 35.0 ms). The first GPU fit in a process takes about 1.6 s
   (torch import, HIP start-up; 75 ms on the CPU in the same run): raise
-  `gpu_threshold` for one-off scripts on mid-sized batches, or pass `device="cpu"`. `device="cpu"` or `device="cuda"` forces a backend; `"cuda"` also
-  means AMD GPUs under ROCm, as in torch. The active backend is logged once (logger
+  `gpu_threshold` for one-off scripts on mid-sized batches, or pass `device="cpu"`. `device="cpu"` or `device="gpu"` (any GPU torch
+  sees) forces a backend, and `device="rocm"` asks for an AMD GPU only. `"cuda"` still means any GPU,
+  but is deprecated on AMD GPUs (one `FutureWarning`): use `"gpu"`. The active backend is logged once (logger
   `emeans_core`). If a GPU fit fails under `"auto"`, the CPU runs it instead with a warning.
 - `precision` only affects GPU training. Cluster labels always come from an FP32 assignment, and
-  every duplicate decision is an FP32 cosine similarity.
+  every duplicate decision is a cosine similarity of FP32 vectors, computed in FP32 and again in
+  float64 for pairs near the threshold.
 - `normalize=True` (default) L2-normalises vectors and runs e-means in spherical mode, so
   Euclidean k-means distances rank documents the same way as cosine similarity. With
   `normalize=False`, clustering uses raw Euclidean distances (vector length matters; the
@@ -220,7 +223,7 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
   documents ran 1.07 to 2.95× slower in the BENCHMARKS.md backend table (torch and faiss each
   load their own OpenMP runtime); `import faiss` before `import torch` avoided it, in a check not
   recorded in BENCHMARKS.md. emeans-core also imports torch itself, when it is installed, with
-  `device="cuda"` or with `device="auto"` once `n × k >= gpu_threshold`; `device="cpu"` does not.
+  a GPU `device` or with `device="auto"` once `n × k >= gpu_threshold`; `device="cpu"` does not.
 - **Determinism**: on the CPU, the same seed and input give bit-identical output (tested).
   On a GPU, emeans-rocm reports bit-identical repeats on an RX 9060 XT for the default Triton
   paths with revival on, but not on every path (PyTorch fallback, some dimensions). Pass
@@ -238,7 +241,7 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
 | All-zero vector | `ValueError` naming the document index (it has no direction); allowed by the clustering filter with `normalize=False` |
 | NaN / infinite values | `ValueError` naming the document index |
 | Mixed embedding dimensions | `ValueError` |
-| Exact duplicates | Filter / compressor: clustered together; dedup: dropped with a score of 1.0 (up to FP32 rounding) |
+| Exact duplicates | Filter / compressor: clustered together; dedup: dropped with a score of 1.0, also at `threshold=1.0` |
 
 Metadata keys written by this package all start with `emeans_`. Existing keys are never
 overwritten (a warning is logged once), input metadata is never mutated (stateful documents get

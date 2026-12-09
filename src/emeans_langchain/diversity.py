@@ -59,8 +59,10 @@ class EMeansDiversityCompressor(BaseDocumentCompressor):
     """Metadata key holding a precomputed document vector; ``None`` disables the lookup."""
     embedding_cache: EmbeddingCache | None = None
     """Optional cache so that documents seen in earlier queries are not embedded again."""
-    device: Literal["auto", "cpu", "cuda"] = "auto"
-    """``"auto"`` stays on the CPU for retrieval-sized inputs (see ``gpu_threshold``)."""
+    device: Literal["auto", "cpu", "gpu", "rocm", "cuda"] = "auto"
+    """``"auto"`` stays on the CPU for retrieval-sized inputs (see ``gpu_threshold``). Also ``"cpu"``,
+    ``"gpu"`` (any GPU torch sees), ``"rocm"`` (AMD only) or ``"cuda"``
+    (any GPU for now; deprecated on AMD GPUs, use ``"gpu"``)."""
     precision: Literal["fp32", "bf16", "fp16"] = "fp32"
     """Training precision on a GPU; CPU is always FP32."""
     nepochs: float | None = None

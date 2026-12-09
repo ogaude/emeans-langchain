@@ -1,4 +1,4 @@
-"""Ingest-time near-duplicate removal: e-means blocking, then an FP32 cosine check inside clusters."""
+"""Ingest-time near-duplicate removal: e-means blocking, then a cosine check inside clusters."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
     """Remove near-duplicate chunks before indexing.
 
     e-means splits the batch into clusters (blocking); inside each cluster, and in the
-    ``neighbor_clusters`` nearest other clusters, a chunk is dropped when its FP32 cosine similarity
+    ``neighbor_clusters`` nearest other clusters, a chunk is dropped when its cosine similarity
     to an earlier kept chunk is at least ``threshold``. Every drop is a verified pair above the
     threshold; a duplicate whose partner lands in an unprobed cluster is kept (missed), never the reverse.
 
@@ -83,10 +83,12 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
     """Metadata key holding a precomputed vector; ``None`` disables the lookup."""
     embedding_cache: EmbeddingCache | None = None
     """Optional cache of embeddings keyed by text."""
-    device: Literal["auto", "cpu", "cuda"] = "auto"
-    """Where e-means trains: ``"cpu"``, ``"cuda"`` (any torch GPU, ROCm included) or ``"auto"``."""
+    device: Literal["auto", "cpu", "gpu", "rocm", "cuda"] = "auto"
+    """Where e-means trains: ``"auto"``, ``"cpu"``, ``"gpu"`` (any GPU torch sees), ``"rocm"`` (AMD only) or ``"cuda"``
+    (any GPU for now; deprecated on AMD GPUs, use ``"gpu"``)."""
     precision: Literal["fp32", "bf16", "fp16"] = "fp32"
-    """Training precision on a GPU (CPU is always FP32). Duplicate decisions are always FP32."""
+    """Training precision on a GPU (CPU is always FP32). Duplicate decisions are always
+    made on FP32 vectors (in float64 near the threshold)."""
     nepochs: float | None = None
     """e-means passes over the data; ``None``: 20 when ``n * k <= 1e7``, else 5."""
     init: Literal["auto", "k-means++", "sample"] = "auto"
