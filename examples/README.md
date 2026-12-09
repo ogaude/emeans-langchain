@@ -5,5 +5,5 @@ clusters are meaningless but the pipelines are real. Swap in your own embeddings
 
 ```bash
 uv run python examples/dedup_ingest.py
-uv run --group test python examples/compression_retriever.py   # needs langchain-classic
+uv run python examples/compression_retriever.py   # needs langchain-classic (dev group, or the [examples] extra)
 ```

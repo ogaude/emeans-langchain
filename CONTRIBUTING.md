@@ -2,9 +2,6 @@
 
 ## Tests on a CPU
 
-emeans-core is developed alongside: clone it next to this repository (`../emeans-core`); the
-`[tool.uv.sources]` entry in `pyproject.toml` installs it from there, editable.
-
 ```bash
 uv sync --inexact            # Python 3.12 by default (.python-version); dev tools included
 uv run pytest                # unit tests with fake embeddings; no network, no GPU
@@ -14,15 +11,17 @@ uv run mypy
 
 `--inexact` keeps a GPU torch build that you installed yourself (plain `uv sync` removes it).
 
-emeans-core comes from PyPI. To work on both at once, install a checkout of it over the locked
-version and run without syncing, which would put the PyPI one back:
+emeans-core comes from PyPI (the locked version). To work on both at once, clone it next to this
+repository (`../emeans-core`), install it over the locked version and run without syncing, which
+would put the PyPI one back:
 
 ```bash
 uv pip install -e ../emeans-core
 uv run --no-sync pytest
 ```
 
-The GPU tests live in emeans-core. CI runs the CPU suite on Python 3.11
+The engine's GPU tests live in emeans-core; this repository has one GPU smoke test (`-m gpu`,
+skipped without a GPU). CI runs the CPU suite on Python 3.11
 and 3.14, each with the oldest supported (`1.0.0`) and the latest `langchain-core`.
 
 ## GPU tests and benchmarks
@@ -32,9 +31,9 @@ On a machine with a ROCm (or CUDA) build of torch:
 ```bash
 uv sync --group bench --inexact                    # --inexact keeps the GPU torch build installed
 uv pip install -e ".[rocm]"                       # AMD (emeans-core[rocm]); skip for NVIDIA (stock faiss e-means)
-uv run python benchmarks/run.py --alias <host-alias> --device cuda --precisions fp32,bf16,fp16 \
-    dedup-real rerank
-uv run python benchmarks/report.py               # regenerates BENCHMARKS.md
+uv run --no-sync python benchmarks/run.py --alias <host-alias> --device cuda --precisions fp32,bf16,fp16 \
+    dedup-real rerank                              # on AMD, device="cuda" gives one FutureWarning
+uv run --no-sync python benchmarks/report.py     # regenerates BENCHMARKS.md
 ```
 
 The engine's GPU tests and its benchmarks (dedup on synthetic vectors, the e-means backend, the

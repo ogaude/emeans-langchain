@@ -23,6 +23,15 @@ All notable changes to this project are documented here. The format follows
   neighbour-cluster lookup with either engine.
 - A GPU `device` without a usable GPU now also raises for small dedup inputs, which are compared on
   the CPU without clustering (the device was ignored there).
+- The first GPU fit of a process takes about 0.23 s longer (emeans-core's GPU selection).
+- Docs: BENCHMARKS.md says its results were recorded with emeans-langchain 0.1.0 and points to
+  emeans-core's re-run; the README quotes emeans-core's figures for the backend, the first GPU fit
+  and the torch import order.
+
+### Deprecated
+
+- `device="cuda"` on an AMD GPU: it still works, with one `FutureWarning` per process. Use `"gpu"`.
+  From emeans-core 0.3, `"cuda"` will mean an NVIDIA GPU only.
 
 ### Fixed
 
@@ -30,11 +39,6 @@ All notable changes to this project are documented here. The format follows
   check and against a reference (`ReferenceVectors` or a `VectorStore`): emeans-core 0.2.4 decides
   pairs near the threshold by a similarity computed again in float64. Results can change for pairs
   that close to the threshold, and an input where most pairs are that close takes much longer.
-
-### Deprecated
-
-- `device="cuda"` on an AMD GPU: it still works, with one `FutureWarning` per process. Use `"gpu"`.
-  From emeans-core 0.3, `"cuda"` will mean an NVIDIA GPU only.
 
 ## [0.1.3] - 2026-12-04
 
