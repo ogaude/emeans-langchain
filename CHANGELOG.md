@@ -16,21 +16,23 @@ All notable changes to this project are documented here. The format follows
   [emeans-core changelog](https://github.com/ogaude/emeans-core/blob/main/CHANGELOG.md) for what it
   brings, among others: GPU cluster labels stay FP32 when the application enables TF32 products,
   the reason is given when a GPU cannot be used, and the duplicate fix below.
-- Under `device="auto"`, a run whose estimated GPU memory exceeds the free memory goes to the CPU
-  before it starts (with `[rocm]`; stock faiss gives no estimate).
+- Under `device="auto"`, a GPU step whose estimated memory exceeds the free GPU memory runs on the CPU
+  instead: clustering with `[rocm]` (stock faiss gives no estimate), and the dedup check and its
+  neighbour-cluster lookup with either engine.
 - A GPU `device` without a usable GPU now also raises for small dedup inputs, which are compared on
   the CPU without clustering (the device was ignored there).
 
 ### Fixed
 
 - `EMeansDedupTransformer` kept some exact duplicates at `threshold=1.0` through rounding, in its own
-  check and against a `VectorStore` reference: emeans-core 0.2.4 decides pairs near the threshold by a
-  similarity computed again in float64. Results can change for pairs that close to the threshold, and an
-  input where most pairs are that close takes longer.
+  check and against a reference (`ReferenceVectors` or a `VectorStore`): emeans-core 0.2.4 decides
+  pairs near the threshold by a similarity computed again in float64. Results can change for pairs
+  that close to the threshold, and an input where most pairs are that close takes much longer.
 
 ### Deprecated
 
 - `device="cuda"` on an AMD GPU: it still works, with one `FutureWarning` per process. Use `"gpu"`.
+  From emeans-core 0.3, `"cuda"` will mean an NVIDIA GPU only.
 
 ## [0.1.3] - 2026-12-04
 

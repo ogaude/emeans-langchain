@@ -43,9 +43,10 @@ yourself. emeans-core detects torch and the GPU engine when the backend first ru
 
 **Supported GPUs**: AMD through ROCm, as covered by emeans-rocm (RX 9000 / gfx120x tested by
 emeans-rocm; other targets compile-checked there). NVIDIA through CUDA uses upstream faiss
-e-means, which supports it, but **this package has not been tested on an NVIDIA GPU**. The GPU
-tests (in emeans-core, which holds the GPU code) and the GPU columns in [BENCHMARKS.md](https://github.com/ogaude/emeans-langchain/blob/main/BENCHMARKS.md) were run on an AMD Radeon RX 9060 XT
-(gfx1200) with torch 2.14 for ROCm 10.1 and emeans-rocm 0.2.11.
+e-means, which supports it, but **this package has not been tested on an NVIDIA GPU**. GPU runs
+use an AMD Radeon RX 9060 XT (gfx1200) with torch 2.14 for ROCm 10.1: this package's tests passed there
+with emeans-core 0.2.5 and emeans-rocm 0.2.16, and the GPU columns in [BENCHMARKS.md](https://github.com/ogaude/emeans-langchain/blob/main/BENCHMARKS.md) were measured
+with emeans-langchain 0.1.0 and emeans-rocm 0.2.11.
 
 ## Examples
 
@@ -129,7 +130,7 @@ dedup = EMeansDedupTransformer(
 ```
 
 How it works: e-means splits the batch into `round(sqrt(n))` clusters (blocking). Each chunk is
-compared, in FP32 cosine similarity, with the chunks already kept in its own cluster and in the
+compared, by cosine similarity of FP32 vectors, with the chunks already kept in its own cluster and in the
 `neighbor_clusters=2` nearest other clusters; at or above `threshold` it is dropped and the kept
 chunk records it in `metadata["emeans_duplicates"]` (index, id, source, score). Every drop is a
 verified pair above the threshold; a duplicate whose partner falls in a cluster that is not
@@ -145,7 +146,7 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
 - `find_duplicates_vectors(matrix)` deduplicates a precomputed matrix without `Document` objects.
 - `reference=`: a `VectorStore` is queried with `similarity_search_by_vector` (`reference_k=4`
   neighbours per chunk); the neighbours are re-embedded (or read from
-  `metadata["embedding"]`) so that the same FP32 cosine threshold applies. With a large batch this
+  `metadata["embedding"]`) so that the same cosine threshold applies. With a large batch this
   makes one store query per chunk. `ReferenceVectors` is checked in memory with the same blocking.
 - The threshold depends on the embedding model: 0.92 is a starting point, check it with
   `mode="report"` on your data. On overlapping book chunks embedded with bge-small
@@ -199,7 +200,8 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
   but is deprecated on AMD GPUs (one `FutureWarning`): use `"gpu"`. The active backend is logged once (logger
   `emeans_core`). If a GPU fit fails under `"auto"`, the CPU runs it instead with a warning.
 - `precision` only affects GPU training. Cluster labels always come from an FP32 assignment, and
-  every duplicate decision is an FP32 cosine similarity.
+  every duplicate decision is a cosine similarity of FP32 vectors, computed in FP32 and again in
+  float64 for pairs near the threshold.
 - `normalize=True` (default) L2-normalises vectors and runs e-means in spherical mode, so
   Euclidean k-means distances rank documents the same way as cosine similarity. With
   `normalize=False`, clustering uses raw Euclidean distances (vector length matters; the
@@ -239,7 +241,7 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
 | All-zero vector | `ValueError` naming the document index (it has no direction); allowed by the clustering filter with `normalize=False` |
 | NaN / infinite values | `ValueError` naming the document index |
 | Mixed embedding dimensions | `ValueError` |
-| Exact duplicates | Filter / compressor: clustered together; dedup: dropped with a score of 1.0 (up to FP32 rounding) |
+| Exact duplicates | Filter / compressor: clustered together; dedup: dropped with a score of 1.0, also at `threshold=1.0` |
 
 Metadata keys written by this package all start with `emeans_`. Existing keys are never
 overwritten (a warning is logged once), input metadata is never mutated (stateful documents get
