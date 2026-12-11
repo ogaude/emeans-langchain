@@ -6,7 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-11
+
+### Changed
+
+- Requires `emeans-core>=0.2.6,<0.3` (was `>=0.2.4,<0.3`), also for `[rocm]`.
+- Docs: the README's engine figures (backend, first GPU fit, threads, torch import order) are those
+  measured with emeans-core 0.2.6.
+
+### Fixed
+
+- `EMeansDedupTransformer` could still keep exact duplicates at `threshold=1.0` (or within about
+  1e-6 of it) when one value dominates the vector, in its own check and against a reference
+  (`ReferenceVectors` or a `VectorStore`): normalising such a vector leaves its norm slightly below 1.
+  Fixed by emeans-core 0.2.6. The score reported for such a copy can be below the threshold, by up to
+  about 2e-6.
+
 ## [0.2.0] - 2026-12-09
+
+Tagged but not published on PyPI: 0.2.1 is the first 0.2 release there and includes these changes.
 
 ### Added
 
@@ -37,8 +55,8 @@ All notable changes to this project are documented here. The format follows
 
 - `EMeansDedupTransformer` kept some exact duplicates at `threshold=1.0` through rounding, in its own
   check and against a reference (`ReferenceVectors` or a `VectorStore`): emeans-core 0.2.4 decides
-  pairs near the threshold by a similarity computed again in float64. Results can change for pairs
-  that close to the threshold, and an input where most pairs are that close takes much longer.
+  pairs near the threshold by a similarity computed again in float64 (vectors with one
+  dominant value needed 0.2.1). Results can change for pairs that close to the threshold, and an input where most pairs are that close takes much longer.
 
 ## [0.1.3] - 2026-12-04
 
@@ -124,7 +142,8 @@ and its section in `BENCHMARKS.md`) and is otherwise the same code.
 - Benchmark scripts (`benchmarks/`) with JSONL results and a generated `BENCHMARKS.md`, including
   the partition quality of the small-input `init` / `nepochs` defaults.
 
-[Unreleased]: https://github.com/ogaude/emeans-langchain/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/ogaude/emeans-langchain/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/ogaude/emeans-langchain/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/ogaude/emeans-langchain/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/ogaude/emeans-langchain/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/ogaude/emeans-langchain/compare/v0.1.1...v0.1.2
