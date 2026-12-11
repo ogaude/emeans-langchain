@@ -15,7 +15,7 @@ https://github.com/langchain-ai/docs/issues/new?template=06-integration-submissi
 | npm package name | (empty) |
 | Docs URL | `https://github.com/ogaude/emeans-langchain#readme` |
 | Source repository | `ogaude/emeans-langchain` |
-| Short provider description | `Document transformers and a compressor that cluster embeddings with e-means k-means: near-duplicate removal, clustering filter, diversity reranking.` (148 characters) |
+| Short provider description | `Document transformers and a compressor that cluster embeddings with e-means: near-duplicate removal, clustering filter, diversity reranking.` (140 characters) |
 | Capability flags | (empty: only used for chat models and vector stores) |
 | Confirmation | The package is already published on PyPI and/or npm. |
 

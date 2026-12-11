@@ -1,8 +1,9 @@
 # emeans-langchain
 
 LangChain document transformers and a document compressor built on
-[e-means](https://github.com/ogaude/e-means-rocm), the mini-batch k-means from faiss
-`contrib/e_means`. It runs on the CPU out of the box; an AMD (ROCm) or NVIDIA GPU can be used
+[e-means](https://github.com/ogaude/e-means-rocm). e-means is Meta FAIR's mini-batch k-means
+([paper](https://arxiv.org/abs/2611.09501)), shipped in faiss as `contrib/e_means`.
+The package runs on the CPU out of the box; an AMD (ROCm) or NVIDIA GPU can be used
 for large ingestion batches.
 
 | Component | LangChain base class | What it does |
@@ -11,9 +12,8 @@ for large ingestion batches.
 | `EMeansDiversityCompressor` | `BaseDocumentCompressor` | Diversity reranker for `ContextualCompressionRetriever`: best documents from different clusters |
 | `EMeansDedupTransformer` | `BaseDocumentTransformer` | Ingest-time near-duplicate chunk removal, with an audit report and incremental ingestion |
 
-Status: alpha (0.2.1). The package name follows my other e-means integrations
-([emeans-haystack](https://github.com/ogaude/emeans-haystack),
-[emeans-dify](https://github.com/ogaude/emeans-dify)) rather than `langchain-<provider>`.
+Status: alpha (0.2.1, not yet on PyPI: the latest release there is 0.1.3). The package name follows my
+other [e-means repositories](https://github.com/ogaude?tab=repositories&q=e-means) rather than `langchain-<provider>`.
 
 ## Install
 
