@@ -11,7 +11,7 @@ for large ingestion batches.
 | `EMeansDiversityCompressor` | `BaseDocumentCompressor` | Diversity reranker for `ContextualCompressionRetriever`: best documents from different clusters |
 | `EMeansDedupTransformer` | `BaseDocumentTransformer` | Ingest-time near-duplicate chunk removal, with an audit report and incremental ingestion |
 
-Status: alpha (0.2.0). The package name follows my other e-means integrations
+Status: alpha (0.2.1). The package name follows my other e-means integrations
 ([emeans-haystack](https://github.com/ogaude/emeans-haystack),
 [emeans-dify](https://github.com/ogaude/emeans-dify)) rather than `langchain-<provider>`.
 
@@ -45,7 +45,7 @@ yourself. emeans-core detects torch and the GPU engine the first time a run cons
 emeans-rocm; other targets compile-checked there). NVIDIA through CUDA uses upstream faiss
 e-means, which supports it, but **this package has not been tested on an NVIDIA GPU**. GPU runs
 use an AMD Radeon RX 9060 XT (gfx1200) with torch 2.14 for ROCm 10.1: this package's tests passed there
-with emeans-core 0.2.5 and emeans-rocm 0.2.16, and the GPU columns in [BENCHMARKS.md](https://github.com/ogaude/emeans-langchain/blob/main/BENCHMARKS.md) were measured
+with emeans-core 0.2.6 and emeans-rocm 0.2.16, and the GPU columns in [BENCHMARKS.md](https://github.com/ogaude/emeans-langchain/blob/main/BENCHMARKS.md) were measured
 with emeans-langchain 0.1.0 and emeans-rocm 0.2.11.
 
 ## Examples
@@ -134,7 +134,8 @@ How it works: e-means splits the batch into `round(sqrt(n))` clusters (blocking)
 compared, by cosine similarity of FP32 vectors, with the chunks already kept in its own cluster and in the
 `neighbor_clusters=2` nearest other clusters; at or above `threshold` it is dropped and the kept
 chunk records it in `metadata["emeans_duplicates"]` (index, id, source, score). Every drop is a
-verified pair at or above the threshold. Blocking can miss a pair whose partner falls in a cluster
+verified pair at or above the threshold, within a rounding margin (1e-6; up to about 2e-6 at
+thresholds above 0.999998). Blocking can miss a pair whose partner falls in a cluster
 that is not searched: that duplicate is kept, and a row kept that way can absorb rows that the exact
 comparison would keep; no row is dropped without such a pair. With `num_clusters=None` (default), batches of at
 most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
@@ -195,12 +196,11 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
   retrieval-sized inputs stay on the CPU. Under `"auto"`, a GPU step whose estimated memory exceeds the free GPU
   memory runs on the CPU instead: clustering with `[rocm]` (stock faiss gives no estimate), the
   dedup check and its neighbour-cluster lookup with either engine. On an RX 9060 XT, in a warm
-  process, the GPU's speed-up over the CPU fits of the same run was 0.29 to 0.48× at
-  `n × k = 1e3` (the GPU slower), 1.22 to 4.40× at 1.1e4, 7.19 to 7.46× at 1e6 and 16.62 to
-  24.89× at 1.1e7 to 3.2e7 (the largest measured; emeans-core 0.2.0, [emeans-core's BENCHMARKS.md](https://github.com/ogaude/emeans-core/blob/main/BENCHMARKS.md)).
-  That run had imported torch first, which slowed most of its CPU fits of 500 to 5,000 rows: in
-  the CPU-only run, at 1.1e4 (d=384) the CPU took 31.3 ms against the GPU's 35.0 ms. The first
-  GPU fit in a process takes about 1.8 s (torch import, HIP start-up, GPU selection): raise
+  process, the GPU's speed-up over the CPU fits of the same run was 0.28 to 0.53× at
+  `n × k = 1e3` (the GPU slower), 0.86× (d=384) and 1.93× (d=1024) at 1.1e4, 6.02 to 7.81× at 1e6
+  and 17.51 to 28.66× at 1.1e7 to 3.2e7 (the largest measured; emeans-core 0.2.6, the last of three runs,
+  [emeans-core's BENCHMARKS.md](https://github.com/ogaude/emeans-core/blob/v0.2.6/BENCHMARKS.md)). The first
+  GPU fit in a process takes about 2 s (torch import, HIP start-up, GPU selection): raise
   `gpu_threshold` for one-off scripts on mid-sized batches, or pass `device="cpu"`. `device="cpu"` or `device="gpu"` (any GPU torch
   sees) forces a backend, and `device="rocm"` asks for an AMD GPU only. `"cuda"` still means any GPU,
   but is deprecated on AMD GPUs (one `FutureWarning`): use `"gpu"`. The active backend is logged once (logger
@@ -220,15 +220,16 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
   (mean ARI 0.87 to 0.99 against 0.97 to 1.00). The k-means++ seeding gives most of the gain
   (BENCHMARKS.md, small-input defaults section).
 - Small CPU fits (`n × k × d <= 2e8`) run faiss single-threaded, scoped to the calling thread:
-  OpenMP start-up cost dominates them (in the CPU-only run, 50 to 200 rows took 7.2 to 14.1 ms
-  single-threaded against 19.6 to 101.9 ms with OpenMP). Up to that limit, single-threaded fits were faster in the CPU-only
-  run; in the run that had imported torch first, OpenMP was faster only at 2,000 rows, by 5%
-  (emeans-core 0.2.0, backend section of [emeans-core's BENCHMARKS.md](https://github.com/ogaude/emeans-core/blob/main/BENCHMARKS.md)).
+  OpenMP start-up cost dominates the smallest (in the CPU-only run, 50 to 200 rows took 8.2 to 15.2 ms
+  single-threaded against 36.8 to 115.0 ms with OpenMP). At every size measured up to that limit
+  (20 to 5,000 rows, d=384), single-threaded fits were faster
+  (emeans-core 0.2.6, the last of three runs, backend section of [emeans-core's BENCHMARKS.md](https://github.com/ogaude/emeans-core/blob/v0.2.6/BENCHMARKS.md)).
 - **Import faiss before torch** if your application loads torch (local Hugging Face embeddings,
   for instance) before the first fit: with torch imported first, CPU fits of 500 to 5,000
-  documents ran 1.10 to 2.48× slower in all but one case (0.91×; bounds rounded outward) in the backend table of
-  [emeans-core's BENCHMARKS.md](https://github.com/ogaude/emeans-core/blob/main/BENCHMARKS.md) (torch and faiss each load their own OpenMP runtime);
-  `import faiss` before `import torch` avoided it, in a check not recorded there. emeans-core also
+  documents after the first one took 1.25 to 2.58 times as long, except at 5,000 rows of 1,024
+  dimensions (0.93 times; medians, emeans-core 0.2.6,
+  [emeans-core's README](https://github.com/ogaude/emeans-core/blob/v0.2.6/README.md)). torch and
+  faiss each load their own OpenMP runtime; `import faiss` before `import torch` avoided it. emeans-core also
   imports torch itself, when it is installed, with a GPU `device` or with `device="auto"` once
   `n × k >= gpu_threshold`; `device="cpu"` does not. When it does, it imports faiss first, so only
   your own earlier `import torch` matters. `python -m emeans_langchain.env` imports torch too,
@@ -250,7 +251,7 @@ most `max_cluster_size` (4,096) chunks are compared exactly, without clustering.
 | All-zero vector | `ValueError` naming the document index (it has no direction); allowed by the clustering filter with `normalize=False` |
 | NaN / infinite values | `ValueError` naming the document index |
 | Mixed embedding dimensions | `ValueError` |
-| Exact duplicates | Filter / compressor: clustered together; dedup: dropped, also at `threshold=1.0` (decided in float64; the reported FP32 score can be just below 1.0, such as 0.99999994) |
+| Exact duplicates | Filter / compressor: clustered together; dedup: dropped, also at `threshold=1.0` (the reported score can be just below 1.0: usually by rounding, such as 0.99999994, and by up to about 2e-6 when one value dominates the vector) |
 
 Metadata keys written by this package all start with `emeans_`. Existing keys are never
 overwritten (a warning is logged once), input metadata is never mutated (stateful documents get

@@ -37,8 +37,9 @@ class EMeansDedupTransformer(BaseDocumentTransformer, BaseModel):
 
     e-means splits the batch into clusters (blocking); inside each cluster, and in the
     ``neighbor_clusters`` nearest other clusters, a chunk is dropped when its cosine similarity
-    to an earlier kept chunk is at least ``threshold``. Every drop is a verified pair above the
-    threshold; a duplicate whose partner lands in an unprobed cluster is kept (missed), never the reverse.
+    to an earlier kept chunk is at least ``threshold``. Every drop is a verified pair at or above
+    the threshold, within a rounding margin (1e-6; up to about 2e-6 at thresholds above 0.999998); a
+    duplicate whose partner lands in an unprobed cluster is kept (missed), never the reverse.
 
     Batches of at most ``max_cluster_size`` chunks (with ``num_clusters=None``) skip clustering and
     are compared exactly.

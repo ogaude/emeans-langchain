@@ -208,6 +208,22 @@ async def test_vector_store_reference_async() -> None:
     assert _texts(out) == ["doc-1", "doc-2"]
 
 
+def test_exact_copies_of_dominant_values_at_threshold_one() -> None:
+    """Normalising a vector with one dominant value can leave its squared norm below 1 - 1e-6."""
+    rows = np.repeat(np.linspace(2e-4, 3e-4, 400, dtype=np.float32)[::5, None], 127, axis=1)
+    rows[:, 0] = 1
+    for row in rows:
+        copies = np.stack([row, row])
+        assert EMeansDedupTransformer(threshold=1.0).find_duplicates_vectors(copies).kept == [0]
+        reference = ReferenceVectors(row[None], ["r"])
+        assert EMeansDedupTransformer(threshold=1.0, reference=reference).find_duplicates_vectors(row[None]).kept == []
+        emb = KeyedEmbeddings({"a": row.tolist()})
+        store = InMemoryVectorStore(embedding=emb)
+        store.add_documents([Document(page_content="a", id="r")])
+        from_store = EMeansDedupTransformer(embeddings=emb, threshold=1.0, reference=store)
+        assert from_store.find_duplicates([Document(page_content="a")]).kept == []
+
+
 # ---------------------------------------------------------------- async, determinism
 
 

@@ -1,6 +1,6 @@
 # LangChain docs "Integration listing" issue (draft, not filed)
 
-Ready to file (`emeans-langchain` is on PyPI since 0.1.1; preferably after 0.2.0 is published), with the form at
+Ready to file (`emeans-langchain` is on PyPI since 0.1.1; preferably after 0.2.1 is published), with the form at
 https://github.com/langchain-ai/docs/issues/new?template=06-integration-submission.yml
 (the form replaced the hand-written YAML entry; automation writes
 `scripts/data/integration_external_docs.yaml` from it).
